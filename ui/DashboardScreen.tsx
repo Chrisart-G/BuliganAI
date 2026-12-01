@@ -5,10 +5,10 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  SafeAreaView,
 } from 'react-native';
 import { useAuth } from '../core/AuthContext';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
+import { SafeScreen } from './SafeScreen';
 
 interface DashboardScreenProps {
   onOpenChat: () => void;
@@ -22,8 +22,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const { currentUser } = useAuth();
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
+    <SafeScreen>
+      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         {/* Top Header */}
         <View style={styles.header}>
           <View>
@@ -106,7 +106,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </View>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </SafeScreen>
   );
 };
 

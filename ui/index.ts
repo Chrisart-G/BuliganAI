@@ -1,3 +1,4 @@
+export * from './SafeScreen';
 export * from './LoginScreen';
 export * from './SignUpScreen';
 export * from './DashboardScreen';

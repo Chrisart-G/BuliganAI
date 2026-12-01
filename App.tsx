@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from './core/AuthContext';
 import { LoginScreen } from './ui/LoginScreen';
 import { SignUpScreen } from './ui/SignUpScreen';
@@ -29,9 +31,7 @@ const RootNavigator: React.FC = () => {
   }
 
   if (currentRoute === 'chat') {
-    return (
-      <ChatScreen />
-    );
+    return <ChatScreen onBack={() => setCurrentRoute('dashboard')} />;
   }
 
   return (
@@ -47,8 +47,11 @@ const RootNavigator: React.FC = () => {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <RootNavigator />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <AuthProvider>
+        <RootNavigator />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }

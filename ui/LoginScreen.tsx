@@ -7,8 +7,12 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
 } from 'react-native';
 import { useAuth } from '../core/AuthContext';
+import { SafeScreen } from './SafeScreen';
 
 interface LoginScreenProps {
   onNavigateToSignUp: () => void;
@@ -38,73 +42,86 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerBox}>
-        <Text style={styles.badge}>OFFLINE-FIRST DISASTER ASSISTANT</Text>
-        <Text style={styles.title}>BuliganAI</Text>
-        <Text style={styles.subtitle}>Municipality of Hinigaran • Negros Occidental</Text>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.cardHeader}>Citizen Login</Text>
-
-        <Text style={styles.label}>Mobile Phone Number</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="09XX-XXX-XXXX"
-          placeholderTextColor="#64748B"
-          keyboardType="phone-pad"
-          value={phone}
-          onChangeText={setPhone}
-          accessibilityLabel="Mobile Phone Number input"
-        />
-
-        <Text style={styles.label}>4-Digit Emergency PIN</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="••••"
-          placeholderTextColor="#64748B"
-          keyboardType="numeric"
-          secureTextEntry
-          maxLength={4}
-          value={pin}
-          onChangeText={setPin}
-          accessibilityLabel="4-Digit PIN input"
-        />
-
-        <TouchableOpacity
-          style={styles.button}
-          onPress={handleLogin}
-          disabled={isLoading}
-          accessibilityRole="button"
-          accessibilityLabel="Log In"
+    <SafeScreen>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {isLoading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.buttonText}>Log In (Works Offline)</Text>
-          )}
-        </TouchableOpacity>
+          <View style={styles.headerBox}>
+            <Text style={styles.badge}>OFFLINE-FIRST DISASTER ASSISTANT</Text>
+            <Text style={styles.title}>BuliganAI</Text>
+            <Text style={styles.subtitle}>Municipality of Hinigaran • Negros Occidental</Text>
+          </View>
 
-        <TouchableOpacity
-          style={styles.switchButton}
-          onPress={onNavigateToSignUp}
-          accessibilityRole="button"
-          accessibilityLabel="Switch to Sign Up"
-        >
-          <Text style={styles.switchText}>
-            Wala pa account? <Text style={styles.switchHighlight}>Register diri</Text>
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+          <View style={styles.card}>
+            <Text style={styles.cardHeader}>Citizen Login</Text>
+
+            <Text style={styles.label}>Mobile Phone Number</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="09XX-XXX-XXXX"
+              placeholderTextColor="#64748B"
+              keyboardType="phone-pad"
+              value={phone}
+              onChangeText={setPhone}
+              accessibilityLabel="Mobile Phone Number input"
+            />
+
+            <Text style={styles.label}>4-Digit Emergency PIN</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="••••"
+              placeholderTextColor="#64748B"
+              keyboardType="numeric"
+              secureTextEntry
+              maxLength={4}
+              value={pin}
+              onChangeText={setPin}
+              accessibilityLabel="4-Digit PIN input"
+            />
+
+            <TouchableOpacity
+              style={styles.button}
+              onPress={handleLogin}
+              disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Log In"
+            >
+              {isLoading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.buttonText}>Log In (Works Offline)</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.switchButton}
+              onPress={onNavigateToSignUp}
+              accessibilityRole="button"
+              accessibilityLabel="Switch to Sign Up"
+            >
+              <Text style={styles.switchText}>
+                Wala pa account? <Text style={styles.switchHighlight}>Register diri</Text>
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  flex: {
     flex: 1,
-    backgroundColor: '#0F172A',
+  },
+  container: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: 20,
   },
