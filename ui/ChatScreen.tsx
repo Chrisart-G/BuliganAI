@@ -4,7 +4,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  SafeAreaView,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
@@ -13,8 +12,13 @@ import { HazardSelector, HazardType } from './HazardSelector';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
 import { ModelManagerModal } from './ModelManagerModal';
+import { SafeScreen } from './SafeScreen';
 
-export const ChatScreen: React.FC = () => {
+interface ChatScreenProps {
+  onBack?: () => void;
+}
+
+export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [selectedHazard, setSelectedHazard] = useState<HazardType>('typhoon');
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -58,16 +62,28 @@ export const ChatScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeScreen>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         {/* Top Header */}
         <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>BuliganAI</Text>
-            <Text style={styles.subtitle}>Hinigaran Disaster Assistant • 100% Offline</Text>
+          <View style={styles.headerLeft}>
+            {onBack ? (
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={onBack}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Dashboard"
+              >
+                <Text style={styles.backButtonText}>←</Text>
+              </TouchableOpacity>
+            ) : null}
+            <View>
+              <Text style={styles.title}>BuliganAI</Text>
+              <Text style={styles.subtitle}>Hinigaran Disaster Assistant • 100% Offline</Text>
+            </View>
           </View>
           <TouchableOpacity
             style={styles.modelBadge}
@@ -117,15 +133,11 @@ export const ChatScreen: React.FC = () => {
           onClose={() => setModelModalVisible(false)}
         />
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </SafeScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#0F172A',
-  },
   container: {
     flex: 1,
     backgroundColor: '#0F172A',
@@ -134,10 +146,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#1E293B',
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  backButtonText: {
+    color: '#F8FAFC',
+    fontSize: 18,
+    fontWeight: '700',
   },
   title: {
     color: '#F8FAFC',

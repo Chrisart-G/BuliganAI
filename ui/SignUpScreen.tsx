@@ -8,9 +8,12 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useAuth } from '../core/AuthContext';
 import { HINIGARAN_BARANGAYS, BarangayHinigaran } from '../core/userTypes';
+import { SafeScreen } from './SafeScreen';
 
 interface SignUpScreenProps {
   onNavigateToLogin: () => void;
@@ -53,13 +56,32 @@ export const SignUpScreen: React.FC<SignUpScreenProps> = ({
   };
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
-      <View style={styles.headerBox}>
-        <Text style={styles.title}>Citizen Registration</Text>
-        <Text style={styles.subtitle}>
-          Save your emergency info locally on this device. Zero internet needed.
-        </Text>
-      </View>
+    <SafeScreen>
+      <KeyboardAvoidingView
+        style={styles.scroll}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={onNavigateToLogin}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Login"
+          >
+            <Text style={styles.backButtonText}>← Back to Login</Text>
+          </TouchableOpacity>
+
+          <View style={styles.headerBox}>
+            <Text style={styles.title}>Citizen Registration</Text>
+            <Text style={styles.subtitle}>
+              Save your emergency info locally on this device. Zero internet needed.
+            </Text>
+          </View>
 
       <View style={styles.card}>
         <Text style={styles.label}>Full Name</Text>
@@ -152,7 +174,9 @@ export const SignUpScreen: React.FC<SignUpScreenProps> = ({
           </Text>
         </TouchableOpacity>
       </View>
-    </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeScreen>
   );
 };
 
@@ -163,8 +187,22 @@ const styles = StyleSheet.create({
   },
   container: {
     padding: 20,
-    paddingTop: 40,
-    paddingBottom: 40,
+    paddingBottom: 32,
+  },
+  backButton: {
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: '#1E293B',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    marginBottom: 14,
+  },
+  backButtonText: {
+    color: '#38BDF8',
+    fontSize: 13,
+    fontWeight: '700',
   },
   headerBox: {
     marginBottom: 20,
