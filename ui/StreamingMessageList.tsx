@@ -52,7 +52,7 @@ export const StreamingMessageList: React.FC<StreamingMessageListProps> = ({
           <View style={[styles.bubble, styles.assistantBubble, styles.streamingBubble]}>
             <Text style={styles.assistantText}>{streamingToken || 'Thinking & retrieving offline protocol...'}</Text>
           </View>
-        ) : null
+        ) : undefined
       }
     />
   );
