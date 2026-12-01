@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "BuliganAI",
+    "slug": "buligan-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F172A"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.hinigaran.buliganai"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F172A"
+      },
+      "package": "com.hinigaran.buliganai",
+      "permissions": [
+        "android.permission.CALL_PHONE"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite"
+    ],
+    "extra": {
+      "municipality": "Hinigaran, Negros Occidental",
+      "defaultModel": "gemma-3n-e2b-q4_k_m.gguf"
+    }
+  }
+}
