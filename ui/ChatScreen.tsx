@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -6,41 +6,53 @@ import {
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
-  Platform,
+  Keyboard,
 } from 'react-native';
 import { HazardSelector, HazardType } from './HazardSelector';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
 import { ModelManagerModal } from './ModelManagerModal';
 import { SafeScreen } from './SafeScreen';
+import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
 
 interface ChatScreenProps {
   onBack?: () => void;
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
-  const [selectedHazard, setSelectedHazard] = useState<HazardType>('typhoon');
+  const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [modelModalVisible, setModelModalVisible] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const [messages, setMessages] = useState<DisplayMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
       content:
-        'Maayong adlaw! Ako si BuliganAI, ang imo offline disaster emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, ukon evacuation centers sa imo barangay.',
+        'Maayong adlaw! Ako si BuliganAI, ang imo offline disaster emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, sunog, landslide, emergency hotlines, ukon evacuation centers sa imo barangay.',
       timestamp: Date.now(),
     },
   ]);
 
-  const handleSend = () => {
-    if (!inputText.trim() || isGenerating) return;
+  const handleSend = async () => {
+    const query = inputText.trim();
+    if (!query || isGenerating) return;
 
     const userMsg: DisplayMessage = {
       id: `user_${Date.now()}`,
       role: 'user',
-      content: inputText.trim(),
+      content: query,
       timestamp: Date.now(),
     };
 
@@ -48,24 +60,35 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     setInputText('');
     setIsGenerating(true);
 
-    // Simulated offline inference response turn
-    setTimeout(() => {
+    try {
+      const result = await generateOfflineScenarioResponse(query, selectedHazard);
       const assistantMsg: DisplayMessage = {
         id: `assistant_${Date.now()}`,
         role: 'assistant',
-        content: `[Hazard: ${selectedHazard.toUpperCase()}] Para sa imo kaluwasan, magpabilin sa sulod sang balay. Kung kinahanglan mag-evacuate, magpadulong sa pinakamalapit nga Hinigaran Evacuation Center ukon tawgi ang MDRRMO sa 0920-918-2838.`,
+        content: result.answer,
         timestamp: Date.now(),
       };
       setMessages((prev) => [...prev, assistantMsg]);
+    } catch {
+      const errorMsg: DisplayMessage = {
+        id: `assistant_${Date.now()}`,
+        role: 'assistant',
+        content:
+          'Pasensya, may teknikal nga problema sa pagkuha sang impormasyon. Para sa emerhensya, tawgi gilayon ang MDRRMO Hinigaran sa 0920-918-2838.',
+        timestamp: Date.now(),
+      };
+      setMessages((prev) => [...prev, errorMsg]);
+    } finally {
       setIsGenerating(false);
-    }, 1200);
+    }
   };
 
   return (
     <SafeScreen>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
+        keyboardVerticalOffset={0}
       >
         {/* Top Header */}
         <View style={styles.header}>
@@ -101,8 +124,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         {/* Message Stream */}
         <StreamingMessageList messages={messages} isGenerating={isGenerating} />
 
-        {/* Speed Dial Contacts */}
-        <EmergencyQuickDial />
+        {/* Speed Dial Contacts (hidden while typing so keyboard never covers input) */}
+        {!isKeyboardVisible && <EmergencyQuickDial />}
 
         {/* Input Bar */}
         <View style={styles.inputContainer}>
