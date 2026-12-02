@@ -6,6 +6,7 @@ import {
   saveActiveSession,
   clearActiveSession,
   restoreActiveSession,
+  updateUserProfile,
 } from '../core/userAuth';
 
 interface AuthContextType {
@@ -19,6 +20,12 @@ interface AuthContextType {
     pin: string,
     purok?: string
   ) => Promise<{ success: boolean; error?: string }>;
+  updateProfile: (updates: {
+    fullName: string;
+    barangay: BarangayHinigaran;
+    purok?: string;
+    newPin?: string;
+  }) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
 }
 
@@ -76,13 +83,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateProfile = async (updates: {
+    fullName: string;
+    barangay: BarangayHinigaran;
+    purok?: string;
+    newPin?: string;
+  }) => {
+    if (!currentUser) return { success: false, error: 'No active user session.' };
+    setIsLoading(true);
+    try {
+      const updated = await updateUserProfile(currentUser.id, updates);
+      if (updated) setCurrentUser(updated);
+      setIsLoading(false);
+      return { success: true };
+    } catch (err: unknown) {
+      setIsLoading(false);
+      return { success: false, error: (err as Error).message || 'Failed to update profile.' };
+    }
+  };
+
   const logout = () => {
     clearActiveSession().catch(() => {});
     setCurrentUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ currentUser, isLoading, login, signUp, logout }}>
+    <AuthContext.Provider value={{ currentUser, isLoading, login, signUp, updateProfile, logout }}>
       {children}
     </AuthContext.Provider>
   );

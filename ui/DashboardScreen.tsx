@@ -1,15 +1,11 @@
-import React from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { useAuth } from '../core/AuthContext';
 import { useSettings } from '../core/SettingsContext';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { SafeScreen } from './SafeScreen';
+import { Announcement, listAnnouncements } from '../memory/announcementRepository';
+import { HINIGARAN_EVACUATION_CENTERS } from '../memory/hinigaranEmergencyData';
 
 interface DashboardScreenProps {
   onOpenChat: () => void;
@@ -24,6 +20,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 }) => {
   const { currentUser } = useAuth();
   const { language } = useSettings();
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+
+  useEffect(() => {
+    listAnnouncements()
+      .then(setAnnouncements)
+      .catch(() => setAnnouncements([]));
+  }, []);
+
+  const userEvacCenter =
+    HINIGARAN_EVACUATION_CENTERS.find(
+      (ec) => ec.barangay.toLowerCase() === (currentUser?.barangay || '').toLowerCase()
+    ) || HINIGARAN_EVACUATION_CENTERS[0];
 
   return (
     <SafeScreen>
@@ -32,10 +40,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.greeting}>
-              {language === 'hil' ? 'Maayong Adlaw,' : 'Welcome back,'}
+              {language === 'hil'
+                ? 'Maayong Adlaw,'
+                : language === 'tl'
+                ? 'Magandang Araw,'
+                : 'Welcome back,'}
             </Text>
             <Text style={styles.userName}>{currentUser?.fullName || 'Hinigaran Resident'}</Text>
-            <Text style={styles.userBarangay}>📍 Brgy. {currentUser?.barangay || 'Poblacion 1'}</Text>
+            <Text style={styles.userBarangay}>
+              📍 Brgy. {currentUser?.barangay || 'Poblacion 1'}
+              {currentUser?.purok ? ` • ${currentUser.purok}` : ''}
+            </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity
@@ -59,9 +74,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             currentUser?.syncStatus === 'synced' ? styles.syncBannerOk : styles.syncBannerPending,
           ]}
         >
-          <Text style={styles.syncIcon}>
-            {currentUser?.syncStatus === 'synced' ? '🟢' : '🟡'}
-          </Text>
+          <Text style={styles.syncIcon}>{currentUser?.syncStatus === 'synced' ? '🟢' : '🟡'}</Text>
           <View style={styles.syncTextBox}>
             <Text style={styles.syncTitle}>
               {currentUser?.syncStatus === 'synced'
@@ -70,8 +83,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </Text>
             <Text style={styles.syncDesc}>
               {currentUser?.syncStatus === 'synced'
-                ? 'Data registered with MDRRMO Hinigaran database.'
-                : 'Queued to sync automatically once internet becomes available.'}
+                ? 'Registered with MDRRMO Hinigaran database.'
+                : 'Queued to sync automatically once internet is available.'}
             </Text>
           </View>
         </View>
@@ -85,39 +98,81 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         >
           <View style={styles.aiButtonHeader}>
             <Text style={styles.aiIcon}>🤖</Text>
-            <View>
+            <View style={{ flex: 1 }}>
               <Text style={styles.aiTitle}>Launch BuliganAI Assistant</Text>
-              <Text style={styles.aiSubtitle}>100% On-Device Gemma 3n E2B Inference</Text>
+              <Text style={styles.aiSubtitle}>100% On-Device Qwen2.5 / Gemma 3n Inference</Text>
             </View>
           </View>
           <Text style={styles.aiPrompt}>
-            Pamangkot parte sa Bagyo, Baha, Linog, Sunog, ukon Evacuation Centers sa imo barangay.
+            {language === 'hil'
+              ? 'Pamangkot parte sa Bagyo, Baha, Linog, Sunog, First Aid, ukon Evacuation Centers sa imo barangay.'
+              : language === 'tl'
+              ? 'Magtanong tungkol sa Bagyo, Baha, Lindol, Sunog, First Aid, o Evacuation Centers sa iyong barangay.'
+              : 'Ask about Typhoons, Floods, Earthquakes, Fires, First Aid, or Evacuation Centers in your barangay.'}
           </Text>
         </TouchableOpacity>
+
+        {/* Municipal Announcements Section (Admin Posts Here) */}
+        <Text style={styles.sectionHeader}>📢 HINIGARAN ANNOUNCEMENTS & ADVISORIES</Text>
+        {announcements.map((ann) => (
+          <View
+            key={ann.id}
+            style={[
+              styles.annCard,
+              ann.severity === 'critical'
+                ? styles.annCritical
+                : ann.severity === 'warning'
+                ? styles.annWarning
+                : styles.annInfo,
+            ]}
+          >
+            <Text style={styles.annTitle}>{ann.title}</Text>
+            <Text style={styles.annBody}>{ann.body}</Text>
+            <Text style={styles.annMeta}>
+              {ann.author} • {new Date(ann.created_at).toLocaleDateString()}
+            </Text>
+          </View>
+        ))}
 
         {/* Local Emergency Hotlines Component */}
         <View style={styles.section}>
           <EmergencyQuickDial />
         </View>
 
-        {/* Quick Evacuation & Preparation Cards */}
-        <Text style={styles.sectionHeader}>DISASTER PREPAREDNESS SUMMARY</Text>
+        {/* Hinigaran Disaster Preparedness Tips */}
+        <Text style={styles.sectionHeader}>HINIGARAN DISASTER PREPAREDNESS GUIDE</Text>
         <View style={styles.grid}>
           <View style={styles.card}>
-            <Text style={styles.cardIcon}>🎒</Text>
-            <Text style={styles.cardTitle}>72-Hour Go-Bag</Text>
-            <Text style={styles.cardDesc}>Water, ready-to-eat food, flashlight, whistle, first-aid kit.</Text>
+            <Text style={styles.cardIcon}>🏫</Text>
+            <Text style={styles.cardTitle}>Your Evacuation Center</Text>
+            <Text style={styles.cardDesc}>
+              {userEvacCenter.facilityName} ({userEvacCenter.locationDetails})
+            </Text>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardIcon}>🏫</Text>
-            <Text style={styles.cardTitle}>Nearest Evacuation</Text>
+            <Text style={styles.cardIcon}>🎒</Text>
+            <Text style={styles.cardTitle}>72-Hour Go-Bag</Text>
             <Text style={styles.cardDesc}>
-              {currentUser?.barangay === 'Tagda'
-                ? 'Tagda Elementary Covered Court'
-                : currentUser?.barangay === 'Gargato'
-                ? 'Gargato Coastal Evac Center'
-                : 'Hinigaran Civic Center Gym'}
+              3 days water, canned food, flashlight, whistle, meds, waterproof IDs.
+            </Text>
+          </View>
+        </View>
+
+        <View style={[styles.grid, { marginTop: 10 }]}>
+          <View style={styles.card}>
+            <Text style={styles.cardIcon}>🌊</Text>
+            <Text style={styles.cardTitle}>Coastal Surge Alert</Text>
+            <Text style={styles.cardDesc}>
+              Gargato, Miranda, Bocana, Calapi & Tuguis: evacuate inland early during typhoons.
+            </Text>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardIcon}>💧</Text>
+            <Text style={styles.cardTitle}>Safe Water Offline</Text>
+            <Text style={styles.cardDesc}>
+              Boil drinking water 1–3 mins or use 2 drops unscented bleach per liter (wait 30m).
             </Text>
           </View>
         </View>
@@ -127,12 +182,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#0F172A',
-  },
   container: {
     padding: 16,
+    paddingBottom: 28,
   },
   header: {
     flexDirection: 'row',
@@ -175,6 +227,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#334155',
+    justifyContent: 'center',
   },
   logoutText: {
     color: '#EF4444',
@@ -255,6 +308,38 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.8,
     marginBottom: 10,
+  },
+  annCard: {
+    backgroundColor: '#1E293B',
+    padding: 12,
+    borderRadius: 12,
+    borderLeftWidth: 4,
+    marginBottom: 10,
+  },
+  annCritical: {
+    borderLeftColor: '#EF4444',
+  },
+  annWarning: {
+    borderLeftColor: '#F59E0B',
+  },
+  annInfo: {
+    borderLeftColor: '#38BDF8',
+  },
+  annTitle: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  annBody: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  annMeta: {
+    color: '#64748B',
+    fontSize: 10,
+    marginTop: 6,
   },
   grid: {
     flexDirection: 'row',

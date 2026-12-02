@@ -13,7 +13,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [language, setLanguage] = useState<AppLanguage>('en');
 
   const toggleLanguage = () => {
-    setLanguage((prev) => (prev === 'en' ? 'hil' : 'en'));
+    setLanguage((prev) => (prev === 'en' ? 'hil' : prev === 'hil' ? 'tl' : 'en'));
   };
 
   return (

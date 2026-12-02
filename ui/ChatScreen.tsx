@@ -12,6 +12,7 @@ import { HazardSelector, HazardType } from './HazardSelector';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
 import { ModelManagerModal } from './ModelManagerModal';
+import { ChatHistoryModal } from './ChatHistoryModal';
 import { SafeScreen } from './SafeScreen';
 import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
 import { evaluateSafetyGuardrails } from '../engine/aiSafetyGuard';
@@ -19,8 +20,17 @@ import { llmEngine } from '../engine/llmEngine';
 import { HINIGARAN_SYSTEM_PROMPT } from '../engine/promptTemplates';
 import { buildMultiFacetHinigaranContext } from '../memory/multiFacetRag';
 import { findFirstInstalledModel } from '../core/modelManager';
-import { createChatThread, listChatThreads } from '../memory/sessionRepository';
-import { addMessage, getMessagesByThread } from '../memory/messageRepository';
+import {
+  ChatThread,
+  createChatThread,
+  deleteChatThread,
+  listChatThreads,
+} from '../memory/sessionRepository';
+import {
+  addMessage,
+  clearMessagesByThread,
+  getMessagesByThread,
+} from '../memory/messageRepository';
 import { useSettings } from '../core/SettingsContext';
 import { useAuth } from '../core/AuthContext';
 import { logger } from '../core/logger';
@@ -32,7 +42,11 @@ interface ChatScreenProps {
 export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const { language } = useSettings();
   const { currentUser } = useAuth();
-  const threadId = `thread_${currentUser?.id || 'guest'}`;
+  const defaultThreadId = `thread_${currentUser?.id || 'guest'}`;
+
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>(defaultThreadId);
+  const [historyModalVisible, setHistoryModalVisible] = useState(false);
 
   const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
   const [inputText, setInputText] = useState('');
@@ -43,47 +57,56 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [modelModalVisible, setModelModalVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
-  const welcomeMessage: DisplayMessage = {
+  const getWelcomeMessage = (): DisplayMessage => ({
     id: 'welcome',
     role: 'assistant',
     content:
       language === 'hil'
         ? 'Maayong adlaw! Ako si BuliganAI, ang imo offline emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, sunog, landslide, emergency hotlines, ukon evacuation centers.'
+        : language === 'tl'
+        ? 'Magandang araw! Ako si BuliganAI, ang iyong offline emergency assistant para sa Hinigaran, Negros Occidental. Maaari kang magtanong tungkol sa bagyo, baha, lindol, sunog, first aid, evacuation centers, o emergency hotlines.'
         : 'Hello! I am BuliganAI, your offline emergency assistant for Hinigaran, Negros Occidental. Ask me about typhoons, floods, earthquakes, fires, first aid, evacuation centers, or emergency hotlines.',
     timestamp: Date.now(),
+  });
+
+  const [messages, setMessages] = useState<DisplayMessage[]>([getWelcomeMessage()]);
+
+  const refreshThreadsAndMessages = async (targetThreadId: string) => {
+    try {
+      let allThreads = await listChatThreads();
+      if (!allThreads.some((t) => t.id === targetThreadId)) {
+        await createChatThread(
+          targetThreadId,
+          `${currentUser?.fullName || 'Citizen'} Chat`,
+          'general'
+        );
+        allThreads = await listChatThreads();
+      }
+      setThreads(allThreads);
+
+      const saved = await getMessagesByThread(targetThreadId);
+      if (saved.length > 0) {
+        setMessages(
+          saved.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            timestamp: m.created_at,
+          }))
+        );
+      } else {
+        setMessages([getWelcomeMessage()]);
+      }
+    } catch (err) {
+      logger.warn('Could not load chat history from SQLite', err);
+    }
   };
 
-  const [messages, setMessages] = useState<DisplayMessage[]>([welcomeMessage]);
-
-  // 1. Load saved local SQLite chat history for this user
   useEffect(() => {
-    const loadHistory = async () => {
-      try {
-        const threads = await listChatThreads();
-        if (!threads.some((t) => t.id === threadId)) {
-          await createChatThread(threadId, `${currentUser?.fullName || 'Citizen'} Chat`, 'general');
-        }
-        const saved = await getMessagesByThread(threadId);
-        if (saved.length > 0) {
-          setMessages(
-            saved.map((m) => ({
-              id: m.id,
-              role: m.role,
-              content: m.content,
-              timestamp: m.created_at,
-            }))
-          );
-        } else {
-          setMessages([welcomeMessage]);
-        }
-      } catch (err) {
-        logger.warn('Could not load chat history from SQLite', err);
-      }
-    };
-    loadHistory();
-  }, [threadId, language]);
+    refreshThreadsAndMessages(activeThreadId);
+  }, [activeThreadId, language]);
 
-  // 2. Auto-load any previously downloaded GGUF model on startup (Standalone APK)
+  // Auto-load any previously downloaded GGUF model on startup (Standalone APK)
   useEffect(() => {
     const autoLoad = async () => {
       if (!llmEngine.isNativeAvailable() || llmEngine.getState().isModelLoaded) return;
@@ -102,7 +125,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     autoLoad();
   }, []);
 
-  // 3. Exact Android/iOS keyboard height listener so keyboard NEVER covers input box
+  // Exact Android/iOS keyboard height listener so keyboard NEVER covers input box
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -120,10 +143,52 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
   const persistMessage = async (msg: DisplayMessage) => {
     try {
-      await addMessage(msg.id, threadId, msg.role, msg.content, 0);
+      await addMessage(msg.id, activeThreadId, msg.role, msg.content, 0);
     } catch (err) {
       logger.warn('Failed to persist message to SQLite', err);
     }
+  };
+
+  const handleCreateNewChat = async () => {
+    const newId = `thread_${Date.now()}`;
+    const title = `Chat ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    await createChatThread(newId, title, selectedHazard);
+    setActiveThreadId(newId);
+    setHistoryModalVisible(false);
+  };
+
+  const handleDeleteThread = async (threadIdToDelete: string) => {
+    await deleteChatThread(threadIdToDelete);
+    const remaining = await listChatThreads();
+    if (remaining.length > 0) {
+      setActiveThreadId(remaining[0].id);
+      setThreads(remaining);
+    } else {
+      await refreshThreadsAndMessages(defaultThreadId);
+      setActiveThreadId(defaultThreadId);
+    }
+  };
+
+  const handleClearCurrentChat = async () => {
+    await clearMessagesByThread(activeThreadId);
+    setMessages([getWelcomeMessage()]);
+    setHistoryModalVisible(false);
+  };
+
+  const handleStopGeneration = async () => {
+    await llmEngine.stopGeneration();
+    if (streamingToken.trim()) {
+      const partialMsg: DisplayMessage = {
+        id: `assistant_${Date.now()}`,
+        role: 'assistant',
+        content: `${streamingToken.trim()} [Stopped]`,
+        timestamp: Date.now(),
+      };
+      setMessages((prev) => [...prev, partialMsg]);
+      persistMessage(partialMsg);
+    }
+    setStreamingToken('');
+    setIsGenerating(false);
   };
 
   const handleSend = async () => {
@@ -165,6 +230,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
           const langDirective =
             language === 'hil'
               ? 'STRICT LANGUAGE RULE: Respond ONLY in Hiligaynon (Ilonggo) spoken in Negros Occidental (use words like "indi", "kag", "sang", "gid", "pwede"). Do NOT use Tagalog.'
+              : language === 'tl'
+              ? 'STRICT LANGUAGE RULE: Respond ONLY in clear, natural Tagalog / Filipino. Do NOT use Hiligaynon.'
               : 'STRICT LANGUAGE RULE: Respond ONLY in clear, natural English. Do NOT use Tagalog, Filipino, or Hiligaynon.';
 
           let liveBuffer = '';
@@ -199,11 +266,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
           }
         } catch (llmErr) {
           logger.error('llama.rn generation error, falling back to verified offline RAG', llmErr);
-          // Gracefully fall through to verified offline responder instead of showing a dead error!
         }
       }
 
-      // Step 3: Verified Offline RAG Fallback (Expo Go or if llama.rn fails)
+      // Step 3: Verified Offline RAG Fallback
       const result = await generateOfflineScenarioResponse(query, selectedHazard, language);
       const fallbackMsg: DisplayMessage = {
         id: `assistant_${Date.now()}`,
@@ -235,27 +301,39 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
                 <Text style={styles.backButtonText}>←</Text>
               </TouchableOpacity>
             ) : null}
-            <View>
-              <Text style={styles.title}>BuliganAI</Text>
-              <Text style={styles.subtitle}>Hinigaran Disaster Assistant • 100% Offline</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title} numberOfLines={1}>BuliganAI</Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                Hinigaran • 100% Offline
+              </Text>
             </View>
           </View>
-          <TouchableOpacity
-            style={styles.modelBadge}
-            onPress={() => setModelModalVisible(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Open model configuration"
-          >
-            <Text style={styles.modelBadgeText}>
-              {tokensPerSecond ? `${tokensPerSecond} tok/s` : activeModelName}
-            </Text>
-          </TouchableOpacity>
+          <View style={styles.headerRight}>
+            <TouchableOpacity
+              style={styles.historyBtn}
+              onPress={() => setHistoryModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open chat history"
+            >
+              <Text style={styles.historyBtnText}>💬</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modelBadge}
+              onPress={() => setModelModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open model configuration"
+            >
+              <Text style={styles.modelBadgeText} numberOfLines={1}>
+                {tokensPerSecond ? `${tokensPerSecond} tok/s` : activeModelName}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Hazard Quick Selectors */}
         <HazardSelector selectedHazard={selectedHazard} onSelectHazard={setSelectedHazard} />
 
-        {/* Message Stream */}
+        {/* Message Stream with Auto-Scroll & Scroll-to-Bottom Button */}
         <StreamingMessageList
           messages={messages}
           streamingToken={streamingToken}
@@ -265,7 +343,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         {/* Speed Dial Contacts (hidden while typing so keyboard never covers input) */}
         {keyboardHeight === 0 && <EmergencyQuickDial />}
 
-        {/* Input Bar with explicit keyboard height lift */}
+        {/* Input Bar with explicit keyboard height lift + Stop Generation Button */}
         <View style={[styles.inputContainer, keyboardHeight > 0 && { marginBottom: keyboardHeight }]}>
           <TextInput
             style={styles.input}
@@ -274,6 +352,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
             placeholder={
               language === 'hil'
                 ? 'Pamangkot parte sa emerhensya...'
+                : language === 'tl'
+                ? 'Magtanong tungkol sa emerhensya...'
                 : 'Ask about emergencies or Hinigaran...'
             }
             placeholderTextColor="#64748B"
@@ -281,22 +361,48 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
             onSubmitEditing={handleSend}
             accessibilityLabel="Message input field"
           />
-          <TouchableOpacity
-            style={[styles.sendButton, (!inputText.trim() || isGenerating) && styles.sendButtonDisabled]}
-            disabled={!inputText.trim() || isGenerating}
-            onPress={handleSend}
-            accessibilityRole="button"
-            accessibilityLabel="Send message"
-          >
-            <Text style={styles.sendButtonText}>Send</Text>
-          </TouchableOpacity>
+          {isGenerating ? (
+            <TouchableOpacity
+              style={styles.stopButton}
+              onPress={handleStopGeneration}
+              accessibilityRole="button"
+              accessibilityLabel="Stop AI generation"
+            >
+              <Text style={styles.sendButtonText}>⏹ Stop</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
+              disabled={!inputText.trim()}
+              onPress={handleSend}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+            >
+              <Text style={styles.sendButtonText}>Send</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         <ModelManagerModal
           visible={modelModalVisible}
           activeModel={activeModelName}
           onModelLoaded={(name) => setActiveModelName(name)}
+          onModelUnloaded={() => {
+            setActiveModelName('Offline AI Brain');
+            setTokensPerSecond(null);
+          }}
           onClose={() => setModelModalVisible(false)}
+        />
+
+        <ChatHistoryModal
+          visible={historyModalVisible}
+          threads={threads}
+          activeThreadId={activeThreadId}
+          onSelectThread={(id) => setActiveThreadId(id)}
+          onCreateNewChat={handleCreateNewChat}
+          onDeleteThread={handleDeleteThread}
+          onClearCurrentChat={handleClearCurrentChat}
+          onClose={() => setHistoryModalVisible(false)}
         />
       </View>
     </SafeScreen>
@@ -316,12 +422,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#1E293B',
+    gap: 8,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     flex: 1,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   backButton: {
     width: 40,
@@ -340,22 +452,35 @@ const styles = StyleSheet.create({
   },
   title: {
     color: '#F8FAFC',
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '800',
   },
   subtitle: {
     color: '#38BDF8',
     fontSize: 11,
     fontWeight: '500',
-    marginTop: 2,
+  },
+  historyBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  historyBtnText: {
+    fontSize: 15,
   },
   modelBadge: {
     backgroundColor: '#1E293B',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#334155',
+    maxWidth: 120,
   },
   modelBadgeText: {
     color: '#A5B4FC',
@@ -384,6 +509,13 @@ const styles = StyleSheet.create({
   sendButton: {
     backgroundColor: '#2563EB',
     paddingHorizontal: 18,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stopButton: {
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 16,
     borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
