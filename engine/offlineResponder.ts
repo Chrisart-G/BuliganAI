@@ -5,6 +5,7 @@ import {
   DisasterProtocol,
 } from '../memory/hinigaranEmergencyData';
 import { BULIGAN_IDENTITY, HINIGARAN_LANDMARKS } from '../memory/hinigaranGeneralData';
+import { matchSituationalGuide } from '../memory/situationalSurvivalData';
 import { searchEmergencyKnowledge } from '../memory/ftsRetriever';
 import { HazardType } from '../ui/HazardSelector';
 import { AppLanguage, evaluateSafetyGuardrails } from './aiSafetyGuard';
@@ -133,6 +134,16 @@ export async function generateOfflineScenarioResponse(
           ? `🌴 Mga Sikat kag Pirme Ginakadtuan nga Lugar sa Hinigaran:\n\n${formatted}`
           : `🌴 Most Visited Places & Landmarks in Hinigaran, Negros Occidental:\n\n${formatted}`,
       matchedSource: 'Hinigaran Local Landmarks',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
+  // 3.4. Situational Survival & Crisis Scenarios (trapped in flood/rubble/fire, storm surge, electrocution, drowning, lepto, snake, blackout, water, go-bag, SOS, missing person)
+  const situational = matchSituationalGuide(q);
+  if (situational) {
+    return {
+      answer: language === 'hil' ? situational.stepsHil : situational.stepsEn,
+      matchedSource: `Situational Survival (${situational.id})`,
       responseTimeMs: Date.now() - startTime,
     };
   }
