@@ -13,19 +13,34 @@ import {
 } from 'react-native';
 import { useAuth } from '../core/AuthContext';
 import { SafeScreen } from './SafeScreen';
+import { AdminLoginModal } from './AdminLoginModal';
 
 interface LoginScreenProps {
   onNavigateToSignUp: () => void;
   onLoginSuccess: () => void;
+  onAdminLoginSuccess?: () => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onNavigateToSignUp,
   onLoginSuccess,
+  onAdminLoginSuccess,
 }) => {
   const { login, isLoading } = useAuth();
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
+  const [secretTapCount, setSecretTapCount] = useState(0);
+  const [adminModalVisible, setAdminModalVisible] = useState(false);
+
+  const handleSecretTitleTap = () => {
+    const next = secretTapCount + 1;
+    if (next >= 5) {
+      setSecretTapCount(0);
+      setAdminModalVisible(true);
+    } else {
+      setSecretTapCount(next);
+    }
+  };
 
   const handleLogin = async () => {
     if (!phone.trim() || pin.length < 4) {
@@ -54,7 +69,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         >
           <View style={styles.headerBox}>
             <Text style={styles.badge}>OFFLINE-FIRST DISASTER ASSISTANT</Text>
-            <Text style={styles.title}>BuliganAI</Text>
+            <TouchableOpacity activeOpacity={0.9} onPress={handleSecretTitleTap}>
+              <Text style={styles.title}>BuliganAI</Text>
+            </TouchableOpacity>
             <Text style={styles.subtitle}>Municipality of Hinigaran • Negros Occidental</Text>
           </View>
 
@@ -112,6 +129,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <AdminLoginModal
+        visible={adminModalVisible}
+        onClose={() => setAdminModalVisible(false)}
+        onAdminAuthenticated={() => {
+          setAdminModalVisible(false);
+          if (onAdminLoginSuccess) onAdminLoginSuccess();
+        }}
+      />
     </SafeScreen>
   );
 };

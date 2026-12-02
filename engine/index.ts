@@ -1,3 +1,4 @@
+export * from './aiSafetyGuard';
 export * from './llmEngine';
 export * from './offlineResponder';
 export * from './promptTemplates';

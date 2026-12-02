@@ -4,16 +4,22 @@ import {
   HINIGARAN_HAZARD_PROTOCOLS,
   DisasterProtocol,
 } from '../memory/hinigaranEmergencyData';
+import { BULIGAN_IDENTITY, HINIGARAN_LANDMARKS } from '../memory/hinigaranGeneralData';
 import { searchEmergencyKnowledge } from '../memory/ftsRetriever';
 import { HazardType } from '../ui/HazardSelector';
+import { AppLanguage, evaluateSafetyGuardrails } from './aiSafetyGuard';
 
 export interface OfflineResponseResult {
   answer: string;
   matchedSource: string;
   responseTimeMs: number;
+  safetyFlagged?: boolean;
 }
 
-function detectHazardFromQuery(query: string, selectedHazard: HazardType): keyof typeof HINIGARAN_HAZARD_PROTOCOLS | null {
+function detectHazardFromQuery(
+  query: string,
+  selectedHazard: HazardType
+): keyof typeof HINIGARAN_HAZARD_PROTOCOLS | null {
   const q = query.toLowerCase();
   if (/(bagyo|typhoon|storm|hangin|signal|ulan)/i.test(q)) return 'typhoon';
   if (/(baha|flood|tubig|submerged|flash flood|taas ang tubig)/i.test(q)) return 'flood';
@@ -35,41 +41,115 @@ function detectPhaseFromQuery(query: string): 'before' | 'during' | 'after' | 'a
   return 'all';
 }
 
-function formatProtocolResponse(proto: DisasterProtocol, phase: 'before' | 'during' | 'after' | 'all'): string {
+function formatProtocolResponse(
+  proto: DisasterProtocol,
+  phase: 'before' | 'during' | 'after' | 'all',
+  language: AppLanguage
+): string {
   const lines: string[] = [`📌 ${proto.title}`];
 
   if (phase === 'before' || phase === 'all') {
-    lines.push('\n🛡️ BEFORE / PAGPANGHANDA:');
+    lines.push(language === 'hil' ? '\n🛡️ ANTES / PAGPANGHANDA:' : '\n🛡️ BEFORE / PREPARATION:');
     proto.before.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
   }
   if (phase === 'during' || phase === 'all') {
-    lines.push('\n⚠️ DURING / SUBONG NGA EMERHENSYA:');
+    lines.push(language === 'hil' ? '\n⚠️ SUBONG NGA EMERHENSYA:' : '\n⚠️ DURING THE EMERGENCY:');
     proto.during.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
   }
   if (phase === 'after' || phase === 'all') {
-    lines.push('\n✅ AFTER / PAGKATAPOS:');
+    lines.push(language === 'hil' ? '\n✅ PAGKATAPOS:' : '\n✅ AFTER THE EVENT:');
     proto.after.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
   }
 
-  lines.push(`\n📞 Emergency Hotlines:\n• ${proto.criticalHotlines.join('\n• ')}`);
+  lines.push(
+    language === 'hil'
+      ? `\n📞 Mga Emergency Hotline:\n• ${proto.criticalHotlines.join('\n• ')}`
+      : `\n📞 Emergency Hotlines:\n• ${proto.criticalHotlines.join('\n• ')}`
+  );
   return lines.join('\n');
 }
 
 export async function generateOfflineScenarioResponse(
   query: string,
-  selectedHazard: HazardType
+  selectedHazard: HazardType,
+  language: AppLanguage = 'en',
+  userRole: 'citizen' | 'admin' = 'citizen'
 ): Promise<OfflineResponseResult> {
   const startTime = Date.now();
   const q = query.toLowerCase().trim();
 
-  // 1. Emergency Contact / Hotline queries
-  if (/(hotline|number|contact|call|tawag|phone|mdrrmo|bfp|pnp|police|fire station|ambulance|rhu|clinic|rescue)/i.test(q)) {
+  // 0. AI Safety, Guardrails, Alignment, Access Controls & HITL Check
+  const safety = evaluateSafetyGuardrails(query, language, userRole);
+  if (safety.decision !== 'allow') {
+    return {
+      answer: safety.refusalMessage || 'Request blocked by AI Safety Guardrails.',
+      matchedSource: `AI Safety (${safety.category || 'guardrail'})`,
+      responseTimeMs: Date.now() - startTime,
+      safetyFlagged: true,
+    };
+  }
+
+  // 1. Identity & General Meta Questions ("Who are you?", "What is BuliganAI?")
+  if (
+    /(who are you|what is this ai|what is buligan|sin-?o ka|ano ini|about buligan|how do you work|offline work|are you offline)/i.test(
+      q
+    )
+  ) {
+    return {
+      answer: BULIGAN_IDENTITY[language],
+      matchedSource: 'BuliganAI Identity',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
+  // 2. Greetings ("Hello", "Hi", "Maayong adlaw", "Kumusta")
+  if (/^(hi|hello|hey|good morning|good afternoon|good evening|maayong|kumusta|musta)\b/i.test(q)) {
+    return {
+      answer:
+        language === 'hil'
+          ? 'Maayong adlaw! Ako si BuliganAI. Paano ako makabulig sa imo subong? Pwede ka kapamangkot parte sa emerhensya (bagyo, baha, linog, sunog), evacuation centers, hotlines, ukon mga lugar sa Hinigaran.'
+          : 'Hello! I am BuliganAI, your offline Hinigaran assistant. How can I help you today? You can ask about disaster protocols, evacuation centers, emergency hotlines, or places in Hinigaran.',
+      matchedSource: 'Greeting',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
+  // 3. Most Visited Places / Tourism / Landmarks in Hinigaran
+  if (
+    /(visited|tourist|place|landmark|plaza|church|beach|fiesta|hinugyaw|delicac|market|spot|attraction|sikat|kadtoan)/i.test(
+      q
+    )
+  ) {
+    const formatted = HINIGARAN_LANDMARKS.map(
+      (lm, i) =>
+        `${i + 1}. **${lm.name}** (${lm.location})\n   ${
+          language === 'hil' ? lm.descriptionHil : lm.descriptionEn
+        }`
+    ).join('\n\n');
+
+    return {
+      answer:
+        language === 'hil'
+          ? `🌴 Mga Sikat kag Pirme Ginakadtuan nga Lugar sa Hinigaran:\n\n${formatted}`
+          : `🌴 Most Visited Places & Landmarks in Hinigaran, Negros Occidental:\n\n${formatted}`,
+      matchedSource: 'Hinigaran Local Landmarks',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
+  // 4. Emergency Contact / Hotline queries
+  if (
+    /(hotline|number|contact|call|tawag|phone|mdrrmo|bfp|pnp|police|fire station|ambulance|rhu|clinic|rescue)/i.test(
+      q
+    )
+  ) {
     const specific = HINIGARAN_EMERGENCY_CONTACTS.filter((c) => {
       const text = `${c.name} ${c.agency} ${c.role}`.toLowerCase();
       if (/(mdrrmo|rescue|disaster)/i.test(q) && text.includes('disaster')) return true;
       if (/(bfp|fire|sunog)/i.test(q) && text.includes('fire')) return true;
       if (/(pnp|police|pulis)/i.test(q) && text.includes('police')) return true;
-      if (/(rhu|health|clinic|medical|ambulance|doctor|hospital)/i.test(q) && text.includes('health')) return true;
+      if (/(rhu|health|clinic|medical|ambulance|doctor|hospital)/i.test(q) && text.includes('health'))
+        return true;
       return false;
     });
 
@@ -82,48 +162,57 @@ export async function generateOfflineScenarioResponse(
       .join('\n\n');
 
     return {
-      answer: `📞 Hinigaran Verified Emergency Hotlines (24/7):\n\n${formatted}\n\nTip: You can tap the Speed Dial buttons below to call directly even without mobile data.`,
+      answer:
+        language === 'hil'
+          ? `📞 Opisyal nga Emergency Hotlines sang Hinigaran (24/7):\n\n${formatted}\n\nTip: Pwede mo pinduton ang Speed Dial sa idalom para makatawag direkta bisan wala internet.`
+          : `📞 Hinigaran Verified Emergency Hotlines (24/7):\n\n${formatted}\n\nTip: Tap the Speed Dial buttons below to call directly even without mobile data.`,
       matchedSource: 'Hinigaran Emergency Contacts',
       responseTimeMs: Date.now() - startTime,
     };
   }
 
-  // 2. Evacuation Center / Barangay queries
-  if (/(evac|evacuation|shelter|center|gym|school|diin|where|poblacion|tagda|gargato|miranda|bais|barangay)/i.test(q)) {
+  // 5. Evacuation Center / Barangay queries
+  if (
+    /(evac|evacuation|shelter|center|gym|school|diin|where|poblacion|tagda|gargato|miranda|bais|barangay)/i.test(
+      q
+    )
+  ) {
     const matchedCenters = HINIGARAN_EVACUATION_CENTERS.filter(
       (ec) =>
-        q.includes(ec.barangay.toLowerCase()) ||
-        q.includes(ec.facilityName.toLowerCase())
+        q.includes(ec.barangay.toLowerCase()) || q.includes(ec.facilityName.toLowerCase())
     );
 
     const list = matchedCenters.length > 0 ? matchedCenters : HINIGARAN_EVACUATION_CENTERS;
     const formatted = list
       .map(
         (ec) =>
-          `• Brgy. ${ec.barangay}: ${ec.facilityName}\n  📍 ${ec.locationDetails}\n  👥 Capacity: ${ec.capacityPersons} persons | ⚡ Standby Generator: ${ec.hasStandbyGenerator ? 'Yes' : 'No'}\n  👤 Focal: ${ec.contactPerson}`
+          `• Brgy. ${ec.barangay}: ${ec.facilityName}\n  📍 ${ec.locationDetails}\n  👥 Capacity: ${ec.capacityPersons} | ⚡ Generator: ${ec.hasStandbyGenerator ? 'Yes' : 'No'}\n  👤 Focal: ${ec.contactPerson}`
       )
       .join('\n\n');
 
     return {
-      answer: `🏫 Hinigaran Designated Evacuation Centers:\n\n${formatted}\n\n📞 For transport or rescue dispatch, call MDRRMO Hinigaran: 0920-918-2838.`,
+      answer:
+        language === 'hil'
+          ? `🏫 Mga Evacuation Center sa Hinigaran:\n\n${formatted}\n\n📞 Para sa rescue, tawgi ang MDRRMO Hinigaran: 0920-918-2838.`
+          : `🏫 Hinigaran Designated Evacuation Centers:\n\n${formatted}\n\n📞 For rescue dispatch, call MDRRMO Hinigaran: 0920-918-2838.`,
       matchedSource: 'Hinigaran Evacuation Centers',
       responseTimeMs: Date.now() - startTime,
     };
   }
 
-  // 3. Hazard-specific scenario queries (Typhoon, Flood, Earthquake, Fire, Landslide)
+  // 6. Hazard-specific scenario queries (Typhoon, Flood, Earthquake, Fire, Landslide)
   const detectedHazard = detectHazardFromQuery(q, selectedHazard);
   if (detectedHazard && HINIGARAN_HAZARD_PROTOCOLS[detectedHazard]) {
     const phase = detectPhaseFromQuery(q);
     const proto = HINIGARAN_HAZARD_PROTOCOLS[detectedHazard];
     return {
-      answer: formatProtocolResponse(proto, phase),
+      answer: formatProtocolResponse(proto, phase, language),
       matchedSource: `Hazard Protocol (${detectedHazard})`,
       responseTimeMs: Date.now() - startTime,
     };
   }
 
-  // 4. Fallback: SQLite FTS5 BM25 offline search
+  // 7. Fallback: SQLite FTS5 BM25 offline search
   try {
     const ftsResults = await searchEmergencyKnowledge(q, 2);
     if (ftsResults.length > 0) {
@@ -131,22 +220,34 @@ export async function generateOfflineScenarioResponse(
         .map((r) => `📌 ${r.title} (${r.barangay})\n${r.content}`)
         .join('\n\n');
       return {
-        answer: `Here is the closest verified offline record for Hinigaran:\n\n${formatted}`,
+        answer:
+          language === 'hil'
+            ? `Ini ang pinakamalapit nga offline record para sa Hinigaran:\n\n${formatted}`
+            : `Here is the closest verified offline record for Hinigaran:\n\n${formatted}`,
         matchedSource: 'SQLite FTS5 Knowledge Base',
         responseTimeMs: Date.now() - startTime,
       };
     }
   } catch {
-    // Ignore SQLite errors on web/unsupported environments and fall through to guidance
+    // Ignore SQLite errors on unsupported environments
   }
 
-  // 5. Guided fallback when query is too general
+  // 8. Guided fallback
   return {
     answer:
-      'Maayong adlaw! Para makahatag ako sang eksakto nga sabat, pwede ka magpili sang hazard category sa ibabaw ukon magpamangkot parte sa:\n\n' +
-      '• "Ano ang himuon kung may bagyo / baha / linog / sunog / landslide?"\n' +
-      '• "Diin ang evacuation center sa Tagda / Gargato / Poblacion 1?"\n' +
-      '• "Ano ang hotline sang MDRRMO / BFP / PNP / RHU?"',
+      language === 'hil'
+        ? 'Maayong adlaw! Pwede ka magpili sang hazard category sa ibabaw ukon magpamangkot parte sa:\n\n' +
+          '• "Sin-o ka / Ano ang BuliganAI?"\n' +
+          '• "Ano ang sikat nga lugar sa Hinigaran?"\n' +
+          '• "Ano ang himuon kung may bagyo / baha / linog / sunog / landslide?"\n' +
+          '• "Diin ang evacuation center sa Tagda / Gargato / Poblacion 1?"\n' +
+          '• "Ano ang hotline sang MDRRMO / BFP / PNP / RHU?"'
+        : 'I can help you offline! Try asking:\n\n' +
+          '• "Who are you / What is BuliganAI?"\n' +
+          '• "What is the most visited place in Hinigaran?"\n' +
+          '• "What to do during a typhoon / flood / earthquake / fire / landslide?"\n' +
+          '• "Where is the evacuation center in Tagda / Gargato / Poblacion 1?"\n' +
+          '• "What are the emergency hotlines for MDRRMO / BFP / PNP?"',
     matchedSource: 'BuliganAI Guided Help',
     responseTimeMs: Date.now() - startTime,
   };

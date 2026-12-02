@@ -14,12 +14,14 @@ import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
 import { ModelManagerModal } from './ModelManagerModal';
 import { SafeScreen } from './SafeScreen';
 import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
+import { useSettings } from '../core/SettingsContext';
 
 interface ChatScreenProps {
   onBack?: () => void;
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
+  const { language } = useSettings();
   const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -61,7 +63,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     setIsGenerating(true);
 
     try {
-      const result = await generateOfflineScenarioResponse(query, selectedHazard);
+      const result = await generateOfflineScenarioResponse(query, selectedHazard, language);
       const assistantMsg: DisplayMessage = {
         id: `assistant_${Date.now()}`,
         role: 'assistant',
