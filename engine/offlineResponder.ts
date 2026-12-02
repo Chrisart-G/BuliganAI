@@ -137,6 +137,56 @@ export async function generateOfflineScenarioResponse(
     };
   }
 
+  // 3.5. First Aid & Personal Injury Triage (Burns, Cuts/Bleeding, Fractures, Fainting, etc.)
+  // Checked BEFORE generic hazard keywords so "burned by fire" gives Burn First Aid, not house-fire protocol!
+  if (/(burn|burned|paso|napaso|scald)/i.test(q)) {
+    return {
+      answer:
+        language === 'hil'
+          ? '🩹 **First Aid para sa Paso / Burn Injury:**\n\n' +
+            '1. **Pabugnawa gilayon**: Ilubog ukon ipailig ang napaso nga parte sa **malip-ot/bugnaw nga tubig (cool running water)** sulod sa **10–20 ka minuto**.\n' +
+            '2. **INDI magbutang** sang yelo (ice), toothpaste, mantika, ukon toyo — makapalala ini sang pilas.\n' +
+            '3. **Huksa sing mahinay** ang singsing, relo, ukon hugot nga bayo malapit sa paso antes maghubag (indi paggub-a ang paltos/blisters).\n' +
+            '4. **Tabuni sing matinlo** kag basa-basa nga gasa ukon matinlo nga tela.\n' +
+            '5. **Magkadto gilayon sa ospital / Hinigaran RHU** kung daku ang paso, ara sa nawong/kamot/tiil, ukon may problema sa pagginhawa.\n\n' +
+            '🏥 **Hinigaran Rural Health Unit (RHU)**: Poblacion 1 — 📞 **0919-834-5510**\n' +
+            '🚑 **MDRRMO Emergency Rescue**: 📞 **0920-918-2838**'
+          : '🩹 **First Aid for Burns (Fire / Heat Injury):**\n\n' +
+            '1. **Cool the burn immediately**: Run **cool (not ice-cold) clean water** over the burned area for **10 to 20 minutes**.\n' +
+            '2. **Do NOT apply** ice, toothpaste, butter, oil, or raw egg — these trap heat and cause infection.\n' +
+            '3. **Remove tight items** (rings, watches, tight clothing) near the burn gently before swelling starts. Do NOT pop blisters.\n' +
+            '4. **Cover loosely** with a clean, sterile gauze or clean damp cloth.\n' +
+            '5. **Go to the nearest clinic/hospital immediately** if the burn is large, deep/white/charred, on the face/hands/feet, or if there is smoke inhalation.\n\n' +
+            '🏥 **Hinigaran Rural Health Unit (RHU)**: Poblacion 1 — 📞 **0919-834-5510**\n' +
+            '🚑 **MDRRMO Rescue / Ambulance**: 📞 **0920-918-2838**',
+      matchedSource: 'First Aid — Burns',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
+  if (/(hurt|injured|wound|bleed|bleeding|cut|pilas|dugo|nasamaran|fracture|broken bone|sprain|faint|dizzy)/i.test(q)) {
+    return {
+      answer:
+        language === 'hil'
+          ? '🩹 **First Aid para sa Pilas / Samad / Injury:**\n\n' +
+            '1. **Punggi ang pagdugo**: Pislita sing hugot ang pilas gamit ang matinlo nga tela ukon gasa sulod sa 5–10 ka minuto.\n' +
+            '2. **Tinloi sing mahinay**: Hugasi ang palibot sang pilas gamit ang matinlo nga tubig kag sabon.\n' +
+            '3. **Kung may bali (fracture)**: Indi pag-uyuga ukon piliton nga tadlungon ang tul-an; suportahi ini gamit ang matig-a nga karton ukon kahoy (splint).\n' +
+            '4. **Magkadto sa pinakamalapit nga ospital / Hinigaran RHU** kung madalom ang pilas, indi mag-untat ang dugo, ukon may paglipong.\n\n' +
+            '🏥 **Hinigaran Rural Health Unit (RHU)**: Poblacion 1 — 📞 **0919-834-5510**\n' +
+            '🚑 **MDRRMO Rescue**: 📞 **0920-918-2838**'
+          : '🩹 **First Aid for Injuries, Cuts & Bleeding:**\n\n' +
+            '1. **Stop the bleeding**: Apply firm, direct pressure to the wound with a clean cloth or sterile gauze for 5–10 minutes.\n' +
+            '2. **Clean gently**: Rinse around the wound with clean running water to remove dirt/debris.\n' +
+            '3. **Suspected fracture/sprain**: Keep the injured limb still and supported—do NOT force it back into place.\n' +
+            '4. **Seek immediate medical care** at the nearest hospital/clinic if bleeding does not stop, the wound is deep, or the person feels faint/dizzy.\n\n' +
+            '🏥 **Hinigaran Rural Health Unit (RHU)**: Poblacion 1 — 📞 **0919-834-5510**\n' +
+            '🚑 **MDRRMO Emergency Rescue**: 📞 **0920-918-2838**',
+      matchedSource: 'First Aid — General Injury',
+      responseTimeMs: Date.now() - startTime,
+    };
+  }
+
   // 4. Emergency Contact / Hotline queries
   if (
     /(hotline|number|contact|call|tawag|phone|mdrrmo|bfp|pnp|police|fire station|ambulance|rhu|clinic|rescue)/i.test(
