@@ -7,33 +7,49 @@ import {
   StyleSheet,
 } from 'react-native';
 import { useAuth } from '../core/AuthContext';
+import { useSettings } from '../core/SettingsContext';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { SafeScreen } from './SafeScreen';
 
 interface DashboardScreenProps {
   onOpenChat: () => void;
+  onOpenSettings: () => void;
   onLogout: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onOpenChat,
+  onOpenSettings,
   onLogout,
 }) => {
   const { currentUser } = useAuth();
+  const { language } = useSettings();
 
   return (
     <SafeScreen>
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         {/* Top Header */}
         <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>Maayong Adlaw,</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.greeting}>
+              {language === 'hil' ? 'Maayong Adlaw,' : 'Welcome back,'}
+            </Text>
             <Text style={styles.userName}>{currentUser?.fullName || 'Hinigaran Resident'}</Text>
             <Text style={styles.userBarangay}>📍 Brgy. {currentUser?.barangay || 'Poblacion 1'}</Text>
           </View>
-          <TouchableOpacity style={styles.logoutBtn} onPress={onLogout}>
-            <Text style={styles.logoutText}>Log Out</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              style={styles.settingsBtn}
+              onPress={onOpenSettings}
+              accessibilityRole="button"
+              accessibilityLabel="Open Settings"
+            >
+              <Text style={styles.settingsText}>⚙️</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.logoutBtn} onPress={onLogout}>
+              <Text style={styles.logoutText}>Log Out</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Sync Status Banner */}
@@ -138,6 +154,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     marginTop: 2,
+  },
+  settingsBtn: {
+    backgroundColor: '#1E293B',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  settingsText: {
+    fontSize: 14,
   },
   logoutBtn: {
     backgroundColor: '#1E293B',
