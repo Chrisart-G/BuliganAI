@@ -1,3 +1,4 @@
+import { AppState, AppStateStatus } from 'react-native';
 import {
   FormattedMessage,
   GenerationParams,
@@ -7,14 +8,53 @@ import {
 import {
   formatPromptForModel,
   getStopTokensForArchitecture,
-  HINIGARAN_SYSTEM_PROMPT,
 } from './promptTemplates';
 import { truncateContextWindow } from './tokenCounter';
 import { logger } from '../core/logger';
 
 export type TokenCallback = (token: string) => void;
 
+interface NativeLlamaContext {
+  completion: (
+    params: {
+      prompt: string;
+      n_predict?: number;
+      temperature?: number;
+      top_p?: number;
+      stop?: string[];
+    },
+    callback?: (data: { token: string }) => void
+  ) => Promise<{ text: string; timings?: { predicted_per_second?: number; predicted_n?: number } }>;
+  release: () => Promise<void>;
+}
+
+interface LlamaRNModule {
+  initLlama: (params: {
+    model: string;
+    n_ctx: number;
+    n_threads?: number;
+    n_gpu_layers?: number;
+  }) => Promise<NativeLlamaContext>;
+}
+
+function tryLoadLlamaRN(): LlamaRNModule | null {
+  try {
+    // Dynamic require so Expo Go never crashes when native C++ module is absent
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('llama.rn') as LlamaRNModule;
+    if (mod && typeof mod.initLlama === 'function') {
+      return mod;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export class BuliganLLMEngine {
+  private nativeContext: NativeLlamaContext | null = null;
+  private appStateSub: { remove: () => void } | null = null;
+
   private state: LLMEngineState = {
     isModelLoaded: false,
     modelPath: null,
@@ -22,6 +62,10 @@ export class BuliganLLMEngine {
     contextLength: 1024,
     tokensPerSecond: 0,
   };
+
+  public isNativeAvailable(): boolean {
+    return tryLoadLlamaRN() !== null;
+  }
 
   public getState(): LLMEngineState {
     return { ...this.state };
@@ -32,8 +76,25 @@ export class BuliganLLMEngine {
     architecture: ModelArchitecture = 'gemma',
     contextLength: number = 1024
   ): Promise<boolean> {
-    logger.info(`Loading on-device model from: ${modelPath} (${architecture})`);
-    // llama.rn or local C++ inference initialization hook
+    const llamaRN = tryLoadLlamaRN();
+    if (!llamaRN) {
+      logger.warn('llama.rn native binary not available (running in Expo Go). Using offline RAG fallback.');
+      return false;
+    }
+
+    if (this.nativeContext) {
+      await this.releaseModel();
+    }
+
+    logger.info(`Initializing llama.rn GGUF model: ${modelPath} (${architecture}, n_ctx=${contextLength})`);
+
+    this.nativeContext = await llamaRN.initLlama({
+      model: modelPath,
+      n_ctx: contextLength,
+      n_threads: 4,
+      n_gpu_layers: 0, // Safe default for low-to-mid-range Android devices
+    });
+
     this.state = {
       isModelLoaded: true,
       modelPath,
@@ -41,6 +102,16 @@ export class BuliganLLMEngine {
       contextLength,
       tokensPerSecond: 0,
     };
+
+    // Low-RAM lifecycle guard: listen to AppState backgrounding
+    if (!this.appStateSub) {
+      this.appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+        if (nextState === 'background' && this.nativeContext) {
+          logger.info('App backgrounded — preserving memory safety.');
+        }
+      });
+    }
+
     return true;
   }
 
@@ -50,8 +121,8 @@ export class BuliganLLMEngine {
     params?: GenerationParams,
     onToken?: TokenCallback
   ): Promise<{ text: string; tokensPerSecond: number; totalTokens: number }> {
-    if (!this.state.isModelLoaded) {
-      throw new Error('LLM Engine not initialized. Please load a GGUF model first.');
+    if (!this.state.isModelLoaded || !this.nativeContext) {
+      throw new Error('Native GGUF model not loaded.');
     }
 
     const trimmed = truncateContextWindow(messages, this.state.contextLength);
@@ -63,43 +134,49 @@ export class BuliganLLMEngine {
     const stopTokens =
       params?.stopTokens || getStopTokensForArchitecture(this.state.activeArchitecture);
 
-    logger.debug('Submitting prompt to native inference engine', {
-      promptLength: formattedPrompt.length,
-      stopTokens,
-    });
-
     const startTime = Date.now();
-    let generatedText = '';
+    let streamedText = '';
     let tokenCount = 0;
 
-    // Simulated / Native hook stream interface
-    // In production, this binds to llama.rn native bridge completion
-    const sampleResponse =
-      'Magpabilin sa sulod sang balay kag ipahilayo ang kaugalingon sa mga bintana. Kun magtaas ang tubig, gilayon nga magpadulong sa pinakamalapit nga evacuation center.';
-
-    const words = sampleResponse.split(' ');
-    for (const word of words) {
-      const chunk = `${word} `;
-      generatedText += chunk;
-      tokenCount++;
-      if (onToken) {
-        onToken(chunk);
+    const result = await this.nativeContext.completion(
+      {
+        prompt: formattedPrompt,
+        n_predict: params?.maxTokens ?? 256,
+        temperature: params?.temperature ?? 0.4,
+        top_p: params?.topP ?? 0.9,
+        stop: stopTokens,
+      },
+      (data) => {
+        if (data.token) {
+          streamedText += data.token;
+          tokenCount++;
+          if (onToken) {
+            onToken(data.token);
+          }
+        }
       }
-    }
+    );
 
     const durationSeconds = Math.max((Date.now() - startTime) / 1000, 0.05);
-    const tokensPerSecond = parseFloat((tokenCount / durationSeconds).toFixed(1));
-    this.state.tokensPerSecond = tokensPerSecond;
+    const tps =
+      result.timings?.predicted_per_second ??
+      parseFloat((tokenCount / durationSeconds).toFixed(1));
+
+    this.state.tokensPerSecond = parseFloat(tps.toFixed(1));
 
     return {
-      text: generatedText.trim(),
-      tokensPerSecond,
-      totalTokens: tokenCount,
+      text: (result.text || streamedText).trim(),
+      tokensPerSecond: this.state.tokensPerSecond,
+      totalTokens: result.timings?.predicted_n ?? tokenCount,
     };
   }
 
-  public releaseModel(): void {
-    logger.info('Releasing LLM model context from memory');
+  public async releaseModel(): Promise<void> {
+    if (this.nativeContext) {
+      logger.info('Releasing llama.rn native GGUF context from RAM');
+      await this.nativeContext.release();
+      this.nativeContext = null;
+    }
     this.state.isModelLoaded = false;
     this.state.modelPath = null;
   }

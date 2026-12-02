@@ -14,6 +14,10 @@ import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
 import { ModelManagerModal } from './ModelManagerModal';
 import { SafeScreen } from './SafeScreen';
 import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
+import { evaluateSafetyGuardrails } from '../engine/aiSafetyGuard';
+import { llmEngine } from '../engine/llmEngine';
+import { HINIGARAN_SYSTEM_PROMPT } from '../engine/promptTemplates';
+import { searchEmergencyKnowledge, buildInjectedRAGContext } from '../memory/ftsRetriever';
 import { useSettings } from '../core/SettingsContext';
 
 interface ChatScreenProps {
@@ -25,6 +29,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [streamingToken, setStreamingToken] = useState('');
+  const [tokensPerSecond, setTokensPerSecond] = useState<number | null>(null);
   const [modelModalVisible, setModelModalVisible] = useState(false);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
@@ -60,27 +66,86 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
     setMessages((prev) => [...prev, userMsg]);
     setInputText('');
+    setStreamingToken('');
     setIsGenerating(true);
 
     try {
+      // 1. Always enforce AI Safety Guardrails first
+      const safety = evaluateSafetyGuardrails(query, language, 'citizen');
+      if (safety.decision !== 'allow') {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `assistant_${Date.now()}`,
+            role: 'assistant',
+            content: safety.refusalMessage || 'Blocked by AI Safety Guardrails.',
+            timestamp: Date.now(),
+          },
+        ]);
+        return;
+      }
+
+      // 2. If native llama.rn GGUF model is loaded (Standalone APK), stream live tokens with Hinigaran RAG
+      if (llmEngine.getState().isModelLoaded) {
+        const ragChunks = await searchEmergencyKnowledge(query, 3);
+        const ragContext = buildInjectedRAGContext(ragChunks);
+        const langDirective =
+          language === 'hil'
+            ? 'Respond in Hiligaynon (Ilonggo).'
+            : 'Respond in clear English.';
+
+        let liveBuffer = '';
+        const llmResult = await llmEngine.generateResponse(
+          [
+            { role: 'system', content: `${HINIGARAN_SYSTEM_PROMPT}\n${langDirective}` },
+            ...messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
+            { role: 'user', content: query },
+          ],
+          ragContext,
+          { temperature: 0.4, maxTokens: 256 },
+          (token) => {
+            liveBuffer += token;
+            setStreamingToken(liveBuffer);
+          }
+        );
+
+        setTokensPerSecond(llmResult.tokensPerSecond);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `assistant_${Date.now()}`,
+            role: 'assistant',
+            content: llmResult.text,
+            timestamp: Date.now(),
+          },
+        ]);
+        return;
+      }
+
+      // 3. Graceful Expo Go / Pre-Model Offline RAG Fallback
       const result = await generateOfflineScenarioResponse(query, selectedHazard, language);
-      const assistantMsg: DisplayMessage = {
-        id: `assistant_${Date.now()}`,
-        role: 'assistant',
-        content: result.answer,
-        timestamp: Date.now(),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `assistant_${Date.now()}`,
+          role: 'assistant',
+          content: result.answer,
+          timestamp: Date.now(),
+        },
+      ]);
     } catch {
-      const errorMsg: DisplayMessage = {
-        id: `assistant_${Date.now()}`,
-        role: 'assistant',
-        content:
-          'Pasensya, may teknikal nga problema sa pagkuha sang impormasyon. Para sa emerhensya, tawgi gilayon ang MDRRMO Hinigaran sa 0920-918-2838.',
-        timestamp: Date.now(),
-      };
-      setMessages((prev) => [...prev, errorMsg]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `assistant_${Date.now()}`,
+          role: 'assistant',
+          content:
+            'Pasensya, may teknikal nga problema sa pagkuha sang impormasyon. Para sa emerhensya, tawgi gilayon ang MDRRMO Hinigaran sa 0920-918-2838.',
+          timestamp: Date.now(),
+        },
+      ]);
     } finally {
+      setStreamingToken('');
       setIsGenerating(false);
     }
   };
@@ -116,7 +181,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
             accessibilityRole="button"
             accessibilityLabel="Open model configuration"
           >
-            <Text style={styles.modelBadgeText}>Gemma 3n E2B</Text>
+            <Text style={styles.modelBadgeText}>
+              {tokensPerSecond ? `${tokensPerSecond} tok/s` : 'Gemma 3n E2B'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -124,7 +191,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         <HazardSelector selectedHazard={selectedHazard} onSelectHazard={setSelectedHazard} />
 
         {/* Message Stream */}
-        <StreamingMessageList messages={messages} isGenerating={isGenerating} />
+        <StreamingMessageList
+          messages={messages}
+          streamingToken={streamingToken}
+          isGenerating={isGenerating}
+        />
 
         {/* Speed Dial Contacts (hidden while typing so keyboard never covers input) */}
         {!isKeyboardVisible && <EmergencyQuickDial />}
