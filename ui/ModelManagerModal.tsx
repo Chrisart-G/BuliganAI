@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, Modal, TouchableOpacity, StyleSheet } from 'react-native';
+import { llmEngine } from '../engine/llmEngine';
 
 interface ModelManagerModalProps {
   visible: boolean;
@@ -12,17 +13,30 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   activeModel,
   onClose,
 }) => {
+  const isNativeAvailable = llmEngine.isNativeAvailable();
+  const engineState = llmEngine.getState();
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.backdrop}>
         <View style={styles.content}>
-          <Text style={styles.title}>Offline Model Manager</Text>
-          <Text style={styles.subtitle}>Target Edge Architecture: Gemma 3n E2B / Q4_K_M</Text>
+          <Text style={styles.title}>Offline AI Engine Status</Text>
+          <Text style={styles.subtitle}>Target Edge Model: Gemma 3n E2B (Q4_K_M .gguf)</Text>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Active Model File</Text>
-            <Text style={styles.modelName}>{activeModel || 'gemma-3n-e2b-q4_k_m.gguf'}</Text>
-            <Text style={styles.status}>Status: Ready (On-Device Storage)</Text>
+            <Text style={styles.cardTitle}>Current Runtime Mode</Text>
+            <Text style={styles.modelName}>
+              {engineState.isModelLoaded
+                ? `🟢 Native llama.rn Active (${activeModel})`
+                : isNativeAvailable
+                ? '🟡 Native llama.rn Ready (Import .gguf file to activate)'
+                : '🟠 Expo Go Mode (Offline RAG Fallback)'}
+            </Text>
+            <Text style={styles.status}>
+              {engineState.isModelLoaded
+                ? `Context: ${engineState.contextLength} tokens • Speed: ${engineState.tokensPerSecond} tok/s`
+                : 'Note: Expo Go cannot run C++ llama.rn. Build a Standalone APK (npm run build:apk) to run full on-device Gemma 3n E2B inference.'}
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -80,13 +94,14 @@ const styles = StyleSheet.create({
   modelName: {
     color: '#38BDF8',
     fontSize: 14,
-    fontWeight: '600',
-    marginTop: 4,
+    fontWeight: '700',
+    marginTop: 6,
   },
   status: {
-    color: '#34D399',
+    color: '#94A3B8',
     fontSize: 12,
-    marginTop: 6,
+    marginTop: 8,
+    lineHeight: 18,
   },
   closeButton: {
     backgroundColor: '#DC2626',
