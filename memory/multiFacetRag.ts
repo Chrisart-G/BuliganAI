@@ -4,13 +4,14 @@ import {
   HINIGARAN_HAZARD_PROTOCOLS,
 } from './hinigaranEmergencyData';
 import { HINIGARAN_LANDMARKS } from './hinigaranGeneralData';
+import { matchSituationalGuide } from './situationalSurvivalData';
 import { searchEmergencyKnowledge } from './ftsRetriever';
 import { HazardType } from '../ui/HazardSelector';
 
 /**
  * Multi-Facet Offline RAG Context Builder.
  * For compound emergencies (e.g., "injured in a landslide in Brgy. Bais"),
- * retrieves Hazard Protocol + First-Aid Triage + Hinigaran Local Data simultaneously
+ * retrieves Situational Survival + Hazard Protocol + First-Aid Triage + Hinigaran Local Data simultaneously
  * so the on-device LLM (llama.rn) can synthesize one natural, accurate response.
  */
 export async function buildMultiFacetHinigaranContext(
@@ -19,6 +20,12 @@ export async function buildMultiFacetHinigaranContext(
 ): Promise<string> {
   const q = query.toLowerCase();
   const sections: string[] = [];
+
+  // Facet 0: Specific Situational Survival Guide (trapped, storm surge, electrocution, drowning, water, blackout, etc.)
+  const situational = matchSituationalGuide(q);
+  if (situational) {
+    sections.push(`[SITUATIONAL SURVIVAL — ${situational.titleEn}]: ${situational.ragSummary}`);
+  }
 
   // Facet 1: Hazard Protocol
   let detectedHazard: keyof typeof HINIGARAN_HAZARD_PROTOCOLS | null = null;
