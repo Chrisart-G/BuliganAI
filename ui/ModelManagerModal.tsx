@@ -92,7 +92,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
     setLoadingModelId(model.id);
     try {
       const path = customPath || getModelLocalPath(model.filename);
-      const ok = await llmEngine.loadModel(path, model.architecture, 1024);
+      const ok = await llmEngine.loadModel(path, model.architecture, 2048);
       if (ok) {
         if (onModelLoaded) onModelLoaded(model.name);
         Alert.alert('AI Brain Active!', `${model.name} is now loaded in RAM and running 100% offline.`);

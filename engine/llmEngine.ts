@@ -63,7 +63,7 @@ export class BuliganLLMEngine {
     isModelLoaded: false,
     modelPath: null,
     activeArchitecture: 'gemma',
-    contextLength: 1024,
+    contextLength: 2048,
     tokensPerSecond: 0,
   };
 
@@ -78,7 +78,7 @@ export class BuliganLLMEngine {
   public async loadModel(
     modelPath: string,
     architecture: ModelArchitecture = 'gemma',
-    contextLength: number = 1024
+    contextLength: number = 2048
   ): Promise<boolean> {
     const llamaRN = tryLoadLlamaRN();
     if (!llamaRN) {

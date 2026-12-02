@@ -14,6 +14,7 @@
       "bundleIdentifier": "com.hinigaran.buliganai"
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#0F172A"
       },
@@ -29,7 +30,10 @@
     ],
     "extra": {
       "municipality": "Hinigaran, Negros Occidental",
-      "defaultModel": "gemma-3n-e2b-q4_k_m.gguf"
+      "defaultModel": "gemma-3n-e2b-q4_k_m.gguf",
+      "eas": {
+        "projectId": "40754d20-f86a-4961-ae6b-160ccd425f2a"
+      }
     }
   }
 }
