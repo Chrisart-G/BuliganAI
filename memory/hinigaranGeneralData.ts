@@ -51,4 +51,9 @@ export const BULIGAN_IDENTITY = {
     '• **Katuyuan**: Maghatag sang madasig kag 100% offline nga giya sa tion sang kalamidad (Bagyo, Baha, Linog, Sunog, Landslide), mga evacuation center, emergency hotline, kag lokal nga impormasyon bisan wala sang kuryente ukon internet.\n' +
     '• **Teknolohiya**: Nagagamit sang on-device AI model (Gemma 3n E2B) kag lokal nga SQLite database.\n' +
     '• **Kaluwasan**: May ara sang AI Safety Guardrails kag Human-in-the-Loop (HITL) para masiguro nga eksakto kag luwas ang kada sabat.',
+  tl:
+    '🤖 Ako si **BuliganAI**, ang offline mobile AI assistant na ginawa para sa **Bayan ng Hinigaran, Negros Occidental**.\n\n' +
+    '• **Layunin**: Magbigay ng mabilis at 100% offline na gabay sa panahon ng sakuna (Bagyo, Baha, Lindol, Sunog, Landslide), mga evacuation center, emergency hotline, at lokal na impormasyon kahit walang kuryente o internet.\n' +
+    '• **Teknolohiya**: Gumagamit ng on-device AI model (Qwen2.5 / Gemma 3n E2B) at lokal na SQLite database.\n' +
+    '• **Kaligtasan**: May AI Safety Guardrails at Human-in-the-Loop (HITL) upang matiyak na ligtas at tama ang bawat sagot.',
 };

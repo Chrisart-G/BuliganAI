@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { llmEngine } from '../engine/llmEngine';
 import {
   CURATED_MODELS,
@@ -24,6 +25,7 @@ interface ModelManagerModalProps {
   visible: boolean;
   activeModel: string;
   onModelLoaded?: (modelName: string) => void;
+  onModelUnloaded?: () => void;
   onClose: () => void;
 }
 
@@ -31,8 +33,10 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   visible,
   activeModel,
   onModelLoaded,
+  onModelUnloaded,
   onClose,
 }) => {
+  const insets = useSafeAreaInsets();
   const isNativeAvailable = llmEngine.isNativeAvailable();
   const [downloadedMap, setDownloadedMap] = useState<Record<string, boolean>>({});
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -118,12 +122,18 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
     ]);
   };
 
+  const handleDisableModel = async () => {
+    await llmEngine.releaseModel();
+    if (onModelUnloaded) onModelUnloaded();
+    Alert.alert('Model Disabled', 'Active GGUF model unloaded from RAM. Offline RAG mode is active.');
+  };
+
   const engineState = llmEngine.getState();
 
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={styles.backdrop}>
-        <View style={styles.content}>
+        <View style={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 14 }]}>
           <Text style={styles.title}>Offline AI Brain Manager</Text>
           <Text style={styles.subtitle}>
             Download a GGUF model once over Wi-Fi, then run 100% offline forever.
@@ -139,6 +149,11 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                 ? '🟡 Native llama.rn Ready — Download & Load a model below'
                 : '🟠 Expo Go Mode (Build Standalone APK to activate llama.rn)'}
             </Text>
+            {engineState.isModelLoaded && (
+              <TouchableOpacity style={styles.disableBtn} onPress={handleDisableModel}>
+                <Text style={styles.disableBtnText}>🔌 Disable / Unload Model (Free RAM)</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
@@ -260,6 +275,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     marginTop: 4,
+  },
+  disableBtn: {
+    marginTop: 10,
+    backgroundColor: '#450A0A',
+    borderWidth: 1,
+    borderColor: '#DC2626',
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  disableBtnText: {
+    color: '#FCA5A5',
+    fontSize: 12,
+    fontWeight: '700',
   },
   list: {
     maxHeight: 340,

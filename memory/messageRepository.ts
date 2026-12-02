@@ -37,3 +37,8 @@ export async function getMessagesByThread(threadId: string): Promise<ChatMessage
     [threadId]
   );
 }
+
+export async function clearMessagesByThread(threadId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`DELETE FROM chat_messages WHERE thread_id = ?;`, [threadId]);
+}

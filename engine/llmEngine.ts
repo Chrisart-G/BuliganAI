@@ -25,6 +25,7 @@ interface NativeLlamaContext {
     },
     callback?: (data: { token: string }) => void
   ) => Promise<{ text: string; timings?: { predicted_per_second?: number; predicted_n?: number } }>;
+  stopCompletion?: () => Promise<void>;
   release: () => Promise<void>;
 }
 
@@ -173,6 +174,17 @@ export class BuliganLLMEngine {
       tokensPerSecond: this.state.tokensPerSecond,
       totalTokens: result.timings?.predicted_n ?? tokenCount,
     };
+  }
+
+  public async stopGeneration(): Promise<void> {
+    if (this.nativeContext && typeof this.nativeContext.stopCompletion === 'function') {
+      logger.info('Stopping active llama.rn token generation');
+      try {
+        await this.nativeContext.stopCompletion();
+      } catch {
+        // Ignore if already stopped
+      }
+    }
   }
 
   public async releaseModel(): Promise<void> {

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from './core/AuthContext';
@@ -16,6 +17,29 @@ const RootNavigator: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const [currentRoute, setCurrentRoute] = useState<AppRoute>('login');
   const [isAdminSession, setIsAdminSession] = useState(false);
+
+  // Bind native Android hardware & swipe-gesture Back button to in-app navigation
+  useEffect(() => {
+    const onBackPress = () => {
+      if (isAdminSession && currentRoute === 'admin') {
+        setIsAdminSession(false);
+        setCurrentRoute('login');
+        return true;
+      }
+      if (!currentUser && currentRoute === 'signup') {
+        setCurrentRoute('login');
+        return true;
+      }
+      if (currentUser && (currentRoute === 'chat' || currentRoute === 'settings')) {
+        setCurrentRoute('dashboard');
+        return true;
+      }
+      return false; // Allow default OS exit on root Login/Dashboard screen
+    };
+
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => sub.remove();
+  }, [currentRoute, currentUser, isAdminSession]);
 
   if (isAdminSession && currentRoute === 'admin') {
     return (

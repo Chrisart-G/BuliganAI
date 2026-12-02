@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 import { SafeScreen } from './SafeScreen';
 import { getPendingSyncUsers, markUserSynced } from '../core/userAuth';
 import { UserProfile } from '../core/userTypes';
+import { addAnnouncement } from '../memory/announcementRepository';
 
 interface AdminDashboardScreenProps {
   onLogout: () => void;
@@ -18,6 +20,8 @@ interface AdminDashboardScreenProps {
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ onLogout }) => {
   const [pendingUsers, setPendingUsers] = useState<UserProfile[]>([]);
   const [hitlApprovedCount, setHitlApprovedCount] = useState(0);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
 
   const loadPending = async () => {
     try {
@@ -47,6 +51,30 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ onLo
             setHitlApprovedCount((c) => c + 1);
             await loadPending();
             Alert.alert('Synced', 'Pending offline records marked as synced to central SQL.');
+          },
+        },
+      ]
+    );
+  };
+
+  const handlePostAnnouncement = () => {
+    if (!annTitle.trim() || !annBody.trim()) {
+      Alert.alert('Incomplete', 'Please enter both an announcement title and message.');
+      return;
+    }
+    Alert.alert(
+      '👤 HITL Advisory Confirmation',
+      `Publish "${annTitle.trim()}" to the Citizen Dashboard?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Approve & Publish',
+          onPress: async () => {
+            await addAnnouncement(annTitle.trim(), annBody.trim(), 'warning', 'MDRRMO Admin');
+            setAnnTitle('');
+            setAnnBody('');
+            setHitlApprovedCount((c) => c + 1);
+            Alert.alert('Published', 'Announcement is now live on the Citizen Dashboard.');
           },
         },
       ]
@@ -107,6 +135,29 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ onLo
             <Text style={styles.hitlBtnText}>
               👤 HITL Approve & Sync to Central SQL
             </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Post Municipal Announcement (HITL) */}
+        <Text style={styles.sectionTitle}>📢 POST MUNICIPAL ANNOUNCEMENT (HITL)</Text>
+        <View style={styles.card}>
+          <TextInput
+            style={styles.input}
+            placeholder="Advisory Title (e.g., Typhoon Signal #2)"
+            placeholderTextColor="#64748B"
+            value={annTitle}
+            onChangeText={setAnnTitle}
+          />
+          <TextInput
+            style={[styles.input, { minHeight: 68, textAlignVertical: 'top' }]}
+            placeholder="Write official MDRRMO advisory message..."
+            placeholderTextColor="#64748B"
+            multiline
+            value={annBody}
+            onChangeText={setAnnBody}
+          />
+          <TouchableOpacity style={styles.hitlBtn} onPress={handlePostAnnouncement}>
+            <Text style={styles.hitlBtnText}>📢 HITL Approve & Post Advisory</Text>
           </TouchableOpacity>
         </View>
 
@@ -252,5 +303,16 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
     fontSize: 13,
     lineHeight: 24,
+  },
+  input: {
+    backgroundColor: '#0F172A',
+    color: '#FFFFFF',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#334155',
+    marginBottom: 10,
+    fontSize: 13,
   },
 });

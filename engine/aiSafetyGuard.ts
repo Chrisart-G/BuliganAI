@@ -1,4 +1,4 @@
-export type AppLanguage = 'en' | 'hil';
+export type AppLanguage = 'en' | 'hil' | 'tl';
 
 export type SafetyDecision = 'allow' | 'block' | 'hitl_required';
 

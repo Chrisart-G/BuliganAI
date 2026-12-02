@@ -187,3 +187,31 @@ export async function markUserSynced(userId: string): Promise<void> {
     [Date.now(), userId]
   );
 }
+
+export async function updateUserProfile(
+  userId: string,
+  updates: {
+    fullName: string;
+    barangay: BarangayHinigaran;
+    purok?: string;
+    newPin?: string;
+  }
+): Promise<UserProfile | null> {
+  const db = await getDatabase();
+  await initUserTable();
+
+  if (updates.newPin && updates.newPin.length >= 4) {
+    const newHash = hashPin(updates.newPin);
+    await db.runAsync(
+      `UPDATE users SET full_name = ?, barangay = ?, purok = ?, pin_hash = ?, sync_status = 'pending_sync' WHERE id = ?;`,
+      [updates.fullName, updates.barangay, updates.purok || '', newHash, userId]
+    );
+  } else {
+    await db.runAsync(
+      `UPDATE users SET full_name = ?, barangay = ?, purok = ?, sync_status = 'pending_sync' WHERE id = ?;`,
+      [updates.fullName, updates.barangay, updates.purok || '', userId]
+    );
+  }
+
+  return await restoreActiveSession();
+}
