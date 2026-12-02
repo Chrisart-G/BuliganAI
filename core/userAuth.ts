@@ -26,7 +26,63 @@ export async function initUserTable(): Promise<void> {
       created_at INTEGER NOT NULL,
       last_synced_at INTEGER
     );
+
+    CREATE TABLE IF NOT EXISTS app_session (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL
+    );
   `);
+}
+
+export async function saveActiveSession(userId: string): Promise<void> {
+  const db = await getDatabase();
+  await initUserTable();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_session (key, value) VALUES ('active_user_id', ?);`,
+    [userId]
+  );
+}
+
+export async function clearActiveSession(): Promise<void> {
+  const db = await getDatabase();
+  await initUserTable();
+  await db.runAsync(`DELETE FROM app_session WHERE key = 'active_user_id';`);
+}
+
+export async function restoreActiveSession(): Promise<UserProfile | null> {
+  const db = await getDatabase();
+  await initUserTable();
+
+  const row = await db.getFirstAsync<{ value: string }>(
+    `SELECT value FROM app_session WHERE key = 'active_user_id';`
+  );
+  if (!row?.value) return null;
+
+  const user = await db.getFirstAsync<{
+    id: string;
+    full_name: string;
+    phone_number: string;
+    barangay: string;
+    purok: string;
+    pin_hash: string;
+    sync_status: 'synced' | 'pending_sync';
+    created_at: number;
+    last_synced_at?: number;
+  }>('SELECT * FROM users WHERE id = ?;', [row.value]);
+
+  if (!user) return null;
+
+  return {
+    id: user.id,
+    fullName: user.full_name,
+    phoneNumber: user.phone_number,
+    barangay: user.barangay as BarangayHinigaran,
+    purok: user.purok,
+    pinHash: user.pin_hash,
+    syncStatus: user.sync_status,
+    createdAt: user.created_at,
+    lastSyncedAt: user.last_synced_at,
+  };
 }
 
 export async function registerUserOffline(

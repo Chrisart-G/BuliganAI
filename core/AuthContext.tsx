@@ -1,6 +1,12 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { UserProfile, BarangayHinigaran } from '../core/userTypes';
-import { registerUserOffline, loginUserOffline } from '../core/userAuth';
+import {
+  registerUserOffline,
+  loginUserOffline,
+  saveActiveSession,
+  clearActiveSession,
+  restoreActiveSession,
+} from '../core/userAuth';
 
 interface AuthContextType {
   currentUser: UserProfile | null;
@@ -20,7 +26,17 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Restore saved offline login session on app startup
+  useEffect(() => {
+    restoreActiveSession()
+      .then((user) => {
+        if (user) setCurrentUser(user);
+      })
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
+  }, []);
 
   const login = async (phone: string, pin: string) => {
     setIsLoading(true);
@@ -30,6 +46,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsLoading(false);
         return { success: false, error: 'Incorrect phone number or 4-digit PIN.' };
       }
+      await saveActiveSession(user.id);
       setCurrentUser(user);
       setIsLoading(false);
       return { success: true };
@@ -49,6 +66,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const user = await registerUserOffline(fullName, phone, barangay, pin, purok);
+      await saveActiveSession(user.id);
       setCurrentUser(user);
       setIsLoading(false);
       return { success: true };
@@ -59,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    clearActiveSession().catch(() => {});
     setCurrentUser(null);
   };
 

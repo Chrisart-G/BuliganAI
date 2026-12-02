@@ -5,8 +5,8 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  KeyboardAvoidingView,
   Keyboard,
+  Platform,
 } from 'react-native';
 import { HazardSelector, HazardType } from './HazardSelector';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
@@ -19,7 +19,11 @@ import { llmEngine } from '../engine/llmEngine';
 import { HINIGARAN_SYSTEM_PROMPT } from '../engine/promptTemplates';
 import { buildMultiFacetHinigaranContext } from '../memory/multiFacetRag';
 import { findFirstInstalledModel } from '../core/modelManager';
+import { createChatThread, listChatThreads } from '../memory/sessionRepository';
+import { addMessage, getMessagesByThread } from '../memory/messageRepository';
 import { useSettings } from '../core/SettingsContext';
+import { useAuth } from '../core/AuthContext';
+import { logger } from '../core/logger';
 
 interface ChatScreenProps {
   onBack?: () => void;
@@ -27,6 +31,9 @@ interface ChatScreenProps {
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const { language } = useSettings();
+  const { currentUser } = useAuth();
+  const threadId = `thread_${currentUser?.id || 'guest'}`;
+
   const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -34,9 +41,49 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [tokensPerSecond, setTokensPerSecond] = useState<number | null>(null);
   const [activeModelName, setActiveModelName] = useState('Offline AI Brain');
   const [modelModalVisible, setModelModalVisible] = useState(false);
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
-  // Auto-load any previously downloaded GGUF model on startup (Standalone APK)
+  const welcomeMessage: DisplayMessage = {
+    id: 'welcome',
+    role: 'assistant',
+    content:
+      language === 'hil'
+        ? 'Maayong adlaw! Ako si BuliganAI, ang imo offline emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, sunog, landslide, emergency hotlines, ukon evacuation centers.'
+        : 'Hello! I am BuliganAI, your offline emergency assistant for Hinigaran, Negros Occidental. Ask me about typhoons, floods, earthquakes, fires, first aid, evacuation centers, or emergency hotlines.',
+    timestamp: Date.now(),
+  };
+
+  const [messages, setMessages] = useState<DisplayMessage[]>([welcomeMessage]);
+
+  // 1. Load saved local SQLite chat history for this user
+  useEffect(() => {
+    const loadHistory = async () => {
+      try {
+        const threads = await listChatThreads();
+        if (!threads.some((t) => t.id === threadId)) {
+          await createChatThread(threadId, `${currentUser?.fullName || 'Citizen'} Chat`, 'general');
+        }
+        const saved = await getMessagesByThread(threadId);
+        if (saved.length > 0) {
+          setMessages(
+            saved.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              timestamp: m.created_at,
+            }))
+          );
+        } else {
+          setMessages([welcomeMessage]);
+        }
+      } catch (err) {
+        logger.warn('Could not load chat history from SQLite', err);
+      }
+    };
+    loadHistory();
+  }, [threadId, language]);
+
+  // 2. Auto-load any previously downloaded GGUF model on startup (Standalone APK)
   useEffect(() => {
     const autoLoad = async () => {
       if (!llmEngine.isNativeAvailable() || llmEngine.getState().isModelLoaded) return;
@@ -45,7 +92,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         const ok = await llmEngine.loadModel(
           installed.localPath,
           installed.model.architecture,
-          1024
+          2048
         );
         if (ok) {
           setActiveModelName(installed.model.name);
@@ -55,24 +102,29 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     autoLoad();
   }, []);
 
+  // 3. Exact Android/iOS keyboard height listener so keyboard NEVER covers input box
   useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => setIsKeyboardVisible(true));
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => setIsKeyboardVisible(false));
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
     return () => {
       showSub.remove();
       hideSub.remove();
     };
   }, []);
 
-  const [messages, setMessages] = useState<DisplayMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content:
-        'Maayong adlaw! Ako si BuliganAI, ang imo offline disaster emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, sunog, landslide, emergency hotlines, ukon evacuation centers sa imo barangay.',
-      timestamp: Date.now(),
-    },
-  ]);
+  const persistMessage = async (msg: DisplayMessage) => {
+    try {
+      await addMessage(msg.id, threadId, msg.role, msg.content, 0);
+    } catch (err) {
+      logger.warn('Failed to persist message to SQLite', err);
+    }
+  };
 
   const handleSend = async () => {
     const query = inputText.trim();
@@ -86,84 +138,81 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     };
 
     setMessages((prev) => [...prev, userMsg]);
+    persistMessage(userMsg);
     setInputText('');
     setStreamingToken('');
     setIsGenerating(true);
 
     try {
-      // 1. Always enforce AI Safety Guardrails first
+      // Step 1: Always enforce AI Safety Guardrails first
       const safety = evaluateSafetyGuardrails(query, language, 'citizen');
       if (safety.decision !== 'allow') {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `assistant_${Date.now()}`,
-            role: 'assistant',
-            content: safety.refusalMessage || 'Blocked by AI Safety Guardrails.',
-            timestamp: Date.now(),
-          },
-        ]);
+        const blockedMsg: DisplayMessage = {
+          id: `assistant_${Date.now()}`,
+          role: 'assistant',
+          content: safety.refusalMessage || 'Blocked by AI Safety Guardrails.',
+          timestamp: Date.now(),
+        };
+        setMessages((prev) => [...prev, blockedMsg]);
+        persistMessage(blockedMsg);
         return;
       }
 
-      // 2. If native llama.rn GGUF model is loaded (Standalone APK), stream live tokens with Multi-Facet Hinigaran RAG
+      // Step 2: If native llama.rn GGUF model is loaded, stream live tokens with Multi-Facet Hinigaran RAG
       if (llmEngine.getState().isModelLoaded) {
-        const ragContext = await buildMultiFacetHinigaranContext(query, selectedHazard);
-        const langDirective =
-          language === 'hil'
-            ? 'Respond in Hiligaynon (Ilonggo).'
-            : 'Respond in clear English.';
+        try {
+          const ragContext = await buildMultiFacetHinigaranContext(query, selectedHazard);
+          const langDirective =
+            language === 'hil'
+              ? 'STRICT LANGUAGE RULE: Respond ONLY in Hiligaynon (Ilonggo) spoken in Negros Occidental (use words like "indi", "kag", "sang", "gid", "pwede"). Do NOT use Tagalog.'
+              : 'STRICT LANGUAGE RULE: Respond ONLY in clear, natural English. Do NOT use Tagalog, Filipino, or Hiligaynon.';
 
-        let liveBuffer = '';
-        const llmResult = await llmEngine.generateResponse(
-          [
-            { role: 'system', content: `${HINIGARAN_SYSTEM_PROMPT}\n${langDirective}` },
-            ...messages.slice(-4).map((m) => ({ role: m.role, content: m.content })),
-            { role: 'user', content: query },
-          ],
-          ragContext,
-          { temperature: 0.4, maxTokens: 256 },
-          (token) => {
-            liveBuffer += token;
-            setStreamingToken(liveBuffer);
+          let liveBuffer = '';
+          const llmResult = await llmEngine.generateResponse(
+            [
+              { role: 'system', content: `${HINIGARAN_SYSTEM_PROMPT}\n\n${langDirective}` },
+              ...messages
+                .filter((m) => m.id !== 'welcome')
+                .slice(-2)
+                .map((m) => ({ role: m.role, content: m.content })),
+              { role: 'user', content: query },
+            ],
+            ragContext,
+            { temperature: 0.35, maxTokens: 320 },
+            (token) => {
+              liveBuffer += token;
+              setStreamingToken(liveBuffer);
+            }
+          );
+
+          if (llmResult.text && llmResult.text.length > 0) {
+            setTokensPerSecond(llmResult.tokensPerSecond);
+            const aiMsg: DisplayMessage = {
+              id: `assistant_${Date.now()}`,
+              role: 'assistant',
+              content: llmResult.text,
+              timestamp: Date.now(),
+            };
+            setMessages((prev) => [...prev, aiMsg]);
+            persistMessage(aiMsg);
+            return;
           }
-        );
-
-        setTokensPerSecond(llmResult.tokensPerSecond);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `assistant_${Date.now()}`,
-            role: 'assistant',
-            content: llmResult.text,
-            timestamp: Date.now(),
-          },
-        ]);
-        return;
+        } catch (llmErr) {
+          logger.error('llama.rn generation error, falling back to verified offline RAG', llmErr);
+          // Gracefully fall through to verified offline responder instead of showing a dead error!
+        }
       }
 
-      // 3. Graceful Expo Go / Pre-Model Offline RAG Fallback
+      // Step 3: Verified Offline RAG Fallback (Expo Go or if llama.rn fails)
       const result = await generateOfflineScenarioResponse(query, selectedHazard, language);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `assistant_${Date.now()}`,
-          role: 'assistant',
-          content: result.answer,
-          timestamp: Date.now(),
-        },
-      ]);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `assistant_${Date.now()}`,
-          role: 'assistant',
-          content:
-            'Pasensya, may teknikal nga problema sa pagkuha sang impormasyon. Para sa emerhensya, tawgi gilayon ang MDRRMO Hinigaran sa 0920-918-2838.',
-          timestamp: Date.now(),
-        },
-      ]);
+      const fallbackMsg: DisplayMessage = {
+        id: `assistant_${Date.now()}`,
+        role: 'assistant',
+        content: result.answer,
+        timestamp: Date.now(),
+      };
+      setMessages((prev) => [...prev, fallbackMsg]);
+      persistMessage(fallbackMsg);
     } finally {
       setStreamingToken('');
       setIsGenerating(false);
@@ -172,11 +221,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
   return (
     <SafeScreen>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
+      <View style={styles.container}>
         {/* Top Header */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
@@ -218,22 +263,26 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         />
 
         {/* Speed Dial Contacts (hidden while typing so keyboard never covers input) */}
-        {!isKeyboardVisible && <EmergencyQuickDial />}
+        {keyboardHeight === 0 && <EmergencyQuickDial />}
 
-        {/* Input Bar */}
-        <View style={styles.inputContainer}>
+        {/* Input Bar with explicit keyboard height lift */}
+        <View style={[styles.inputContainer, keyboardHeight > 0 && { marginBottom: keyboardHeight }]}>
           <TextInput
             style={styles.input}
             value={inputText}
             onChangeText={setInputText}
-            placeholder="Pamangkot parte sa emerhensya..."
+            placeholder={
+              language === 'hil'
+                ? 'Pamangkot parte sa emerhensya...'
+                : 'Ask about emergencies or Hinigaran...'
+            }
             placeholderTextColor="#64748B"
             returnKeyType="send"
             onSubmitEditing={handleSend}
             accessibilityLabel="Message input field"
           />
           <TouchableOpacity
-            style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
+            style={[styles.sendButton, (!inputText.trim() || isGenerating) && styles.sendButtonDisabled]}
             disabled={!inputText.trim() || isGenerating}
             onPress={handleSend}
             accessibilityRole="button"
@@ -249,7 +298,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
           onModelLoaded={(name) => setActiveModelName(name)}
           onClose={() => setModelModalVisible(false)}
         />
-      </KeyboardAvoidingView>
+      </View>
     </SafeScreen>
   );
 };
