@@ -1,4 +1,4 @@
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, NativeModules } from 'react-native';
 import {
   FormattedMessage,
   GenerationParams,
@@ -39,6 +39,10 @@ interface LlamaRNModule {
 
 function tryLoadLlamaRN(): LlamaRNModule | null {
   try {
+    // Verify the actual native C++ RNLlama module is linked (it is null inside Expo Go)
+    if (!NativeModules?.RNLlama) {
+      return null;
+    }
     // Dynamic require so Expo Go never crashes when native C++ module is absent
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('llama.rn') as LlamaRNModule;
