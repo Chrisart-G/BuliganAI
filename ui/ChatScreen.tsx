@@ -17,7 +17,8 @@ import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
 import { evaluateSafetyGuardrails } from '../engine/aiSafetyGuard';
 import { llmEngine } from '../engine/llmEngine';
 import { HINIGARAN_SYSTEM_PROMPT } from '../engine/promptTemplates';
-import { searchEmergencyKnowledge, buildInjectedRAGContext } from '../memory/ftsRetriever';
+import { buildMultiFacetHinigaranContext } from '../memory/multiFacetRag';
+import { findFirstInstalledModel } from '../core/modelManager';
 import { useSettings } from '../core/SettingsContext';
 
 interface ChatScreenProps {
@@ -31,8 +32,28 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamingToken, setStreamingToken] = useState('');
   const [tokensPerSecond, setTokensPerSecond] = useState<number | null>(null);
+  const [activeModelName, setActiveModelName] = useState('Offline AI Brain');
   const [modelModalVisible, setModelModalVisible] = useState(false);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  // Auto-load any previously downloaded GGUF model on startup (Standalone APK)
+  useEffect(() => {
+    const autoLoad = async () => {
+      if (!llmEngine.isNativeAvailable() || llmEngine.getState().isModelLoaded) return;
+      const installed = await findFirstInstalledModel();
+      if (installed) {
+        const ok = await llmEngine.loadModel(
+          installed.localPath,
+          installed.model.architecture,
+          1024
+        );
+        if (ok) {
+          setActiveModelName(installed.model.name);
+        }
+      }
+    };
+    autoLoad();
+  }, []);
 
   useEffect(() => {
     const showSub = Keyboard.addListener('keyboardDidShow', () => setIsKeyboardVisible(true));
@@ -85,10 +106,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         return;
       }
 
-      // 2. If native llama.rn GGUF model is loaded (Standalone APK), stream live tokens with Hinigaran RAG
+      // 2. If native llama.rn GGUF model is loaded (Standalone APK), stream live tokens with Multi-Facet Hinigaran RAG
       if (llmEngine.getState().isModelLoaded) {
-        const ragChunks = await searchEmergencyKnowledge(query, 3);
-        const ragContext = buildInjectedRAGContext(ragChunks);
+        const ragContext = await buildMultiFacetHinigaranContext(query, selectedHazard);
         const langDirective =
           language === 'hil'
             ? 'Respond in Hiligaynon (Ilonggo).'
@@ -182,7 +202,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
             accessibilityLabel="Open model configuration"
           >
             <Text style={styles.modelBadgeText}>
-              {tokensPerSecond ? `${tokensPerSecond} tok/s` : 'Gemma 3n E2B'}
+              {tokensPerSecond ? `${tokensPerSecond} tok/s` : activeModelName}
             </Text>
           </TouchableOpacity>
         </View>
@@ -225,7 +245,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
         <ModelManagerModal
           visible={modelModalVisible}
-          activeModel="gemma-3n-e2b-q4_k_m.gguf"
+          activeModel={activeModelName}
+          onModelLoaded={(name) => setActiveModelName(name)}
           onClose={() => setModelModalVisible(false)}
         />
       </KeyboardAvoidingView>
