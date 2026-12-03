@@ -17,9 +17,15 @@ import { SafeScreen } from './SafeScreen';
 import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
 import { evaluateSafetyGuardrails } from '../engine/aiSafetyGuard';
 import { llmEngine } from '../engine/llmEngine';
-import { HINIGARAN_SYSTEM_PROMPT } from '../engine/promptTemplates';
+import { HINIGARAN_SYSTEM_PROMPT, getLanguageDirective } from '../engine/promptTemplates';
 import { buildMultiFacetHinigaranContext } from '../memory/multiFacetRag';
-import { findFirstInstalledModel } from '../core/modelManager';
+import {
+  findFirstInstalledModel,
+  getActivatedModelIds,
+  getModelLocalPath,
+  isModelDownloaded,
+  rankActivatedModelsForQuery,
+} from '../core/modelManager';
 import {
   ChatThread,
   createChatThread,
@@ -106,20 +112,25 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     refreshThreadsAndMessages(activeThreadId);
   }, [activeThreadId, language]);
 
-  // Auto-load any previously downloaded GGUF model on startup (Standalone APK)
+  // Auto-load first activated/installed GGUF model on startup (Standalone APK)
   useEffect(() => {
     const autoLoad = async () => {
       if (!llmEngine.isNativeAvailable() || llmEngine.getState().isModelLoaded) return;
-      const installed = await findFirstInstalledModel();
-      if (installed) {
-        const ok = await llmEngine.loadModel(
-          installed.localPath,
-          installed.model.architecture,
-          2048
-        );
-        if (ok) {
-          setActiveModelName(installed.model.name);
+      try {
+        const installed = await findFirstInstalledModel();
+        if (installed) {
+          const ok = await llmEngine.loadModel(
+            installed.localPath,
+            installed.model.architecture,
+            2048,
+            installed.model.id
+          );
+          if (ok) {
+            setActiveModelName(installed.model.name);
+          }
         }
+      } catch (err) {
+        logger.warn('Startup auto-load skipped (will route on demand):', err);
       }
     };
     autoLoad();
@@ -223,49 +234,63 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         return;
       }
 
-      // Step 2: If native llama.rn GGUF model is loaded, stream live tokens with Multi-Facet Hinigaran RAG
-      if (llmEngine.getState().isModelLoaded) {
-        try {
-          const ragContext = await buildMultiFacetHinigaranContext(query, selectedHazard);
-          const langDirective =
-            language === 'hil'
-              ? 'STRICT LANGUAGE RULE: Respond ONLY in Hiligaynon (Ilonggo) spoken in Negros Occidental (use words like "indi", "kag", "sang", "gid", "pwede"). Do NOT use Tagalog.'
-              : language === 'tl'
-              ? 'STRICT LANGUAGE RULE: Respond ONLY in clear, natural Tagalog / Filipino. Do NOT use Hiligaynon.'
-              : 'STRICT LANGUAGE RULE: Respond ONLY in clear, natural English. Do NOT use Tagalog, Filipino, or Hiligaynon.';
+      // Step 2: Smart Multi-Model Router — try activated GGUF models in best-fit order
+      if (llmEngine.isNativeAvailable()) {
+        const activatedIds = await getActivatedModelIds();
+        const rankedModels = rankActivatedModelsForQuery(activatedIds, language, query);
+        const ragContext = await buildMultiFacetHinigaranContext(query, selectedHazard);
+        const langDirective = getLanguageDirective(language);
 
-          let liveBuffer = '';
-          const llmResult = await llmEngine.generateResponse(
-            [
-              { role: 'system', content: `${HINIGARAN_SYSTEM_PROMPT}\n\n${langDirective}` },
-              ...messages
-                .filter((m) => m.id !== 'welcome')
-                .slice(-2)
-                .map((m) => ({ role: m.role, content: m.content })),
-              { role: 'user', content: query },
-            ],
-            ragContext,
-            { temperature: 0.35, maxTokens: 320 },
-            (token) => {
-              liveBuffer += token;
-              setStreamingToken(liveBuffer);
+        for (const candidate of rankedModels) {
+          try {
+            const downloaded = await isModelDownloaded(candidate.filename);
+            if (!downloaded) continue;
+
+            if (llmEngine.getState().activeModelId !== candidate.id) {
+              const loaded = await llmEngine.loadModel(
+                getModelLocalPath(candidate.filename),
+                candidate.architecture,
+                2048,
+                candidate.id
+              );
+              if (!loaded) continue;
+              setActiveModelName(candidate.name);
             }
-          );
 
-          if (llmResult.text && llmResult.text.length > 0) {
-            setTokensPerSecond(llmResult.tokensPerSecond);
-            const aiMsg: DisplayMessage = {
-              id: `assistant_${Date.now()}`,
-              role: 'assistant',
-              content: llmResult.text,
-              timestamp: Date.now(),
-            };
-            setMessages((prev) => [...prev, aiMsg]);
-            persistMessage(aiMsg);
-            return;
+            let liveBuffer = '';
+            const llmResult = await llmEngine.generateResponse(
+              [
+                { role: 'system', content: `${HINIGARAN_SYSTEM_PROMPT}\n\n${langDirective}` },
+                ...messages
+                  .filter((m) => m.id !== 'welcome')
+                  .slice(-2)
+                  .map((m) => ({ role: m.role, content: m.content })),
+                { role: 'user', content: query },
+              ],
+              ragContext,
+              { temperature: 0.35, maxTokens: 320 },
+              (token) => {
+                liveBuffer += token;
+                setStreamingToken(liveBuffer);
+              }
+            );
+
+            if (llmResult.text && llmResult.text.length > 0) {
+              setTokensPerSecond(llmResult.tokensPerSecond);
+              const aiMsg: DisplayMessage = {
+                id: `assistant_${Date.now()}`,
+                role: 'assistant',
+                content: llmResult.text,
+                timestamp: Date.now(),
+              };
+              setMessages((prev) => [...prev, aiMsg]);
+              persistMessage(aiMsg);
+              return;
+            }
+          } catch (llmErr) {
+            logger.warn(`Model ${candidate.name} failed, trying next activated model or offline RAG`, llmErr);
+            setStreamingToken('');
           }
-        } catch (llmErr) {
-          logger.error('llama.rn generation error, falling back to verified offline RAG', llmErr);
         }
       }
 

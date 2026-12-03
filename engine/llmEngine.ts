@@ -35,6 +35,8 @@ interface LlamaRNModule {
     n_ctx: number;
     n_threads?: number;
     n_gpu_layers?: number;
+    use_mmap?: boolean;
+    use_mlock?: boolean;
   }) => Promise<NativeLlamaContext>;
 }
 
@@ -62,6 +64,7 @@ export class BuliganLLMEngine {
 
   private state: LLMEngineState = {
     isModelLoaded: false,
+    activeModelId: null,
     modelPath: null,
     activeArchitecture: 'gemma',
     contextLength: 2048,
@@ -79,12 +82,18 @@ export class BuliganLLMEngine {
   public async loadModel(
     modelPath: string,
     architecture: ModelArchitecture = 'gemma',
-    contextLength: number = 2048
+    contextLength: number = 2048,
+    modelId?: string
   ): Promise<boolean> {
     const llamaRN = tryLoadLlamaRN();
     if (!llamaRN) {
       logger.warn('llama.rn native binary not available (running in Expo Go). Using offline RAG fallback.');
       return false;
+    }
+
+    // Already loaded in RAM — skip redundant reload
+    if (this.nativeContext && this.state.isModelLoaded && this.state.modelPath === modelPath) {
+      return true;
     }
 
     if (this.nativeContext) {
@@ -93,18 +102,46 @@ export class BuliganLLMEngine {
 
     logger.info(`Initializing llama.rn GGUF model: ${modelPath} (${architecture}, n_ctx=${contextLength})`);
 
-    this.nativeContext = await llamaRN.initLlama({
-      model: modelPath,
-      n_ctx: contextLength,
-      n_threads: 4,
-      n_gpu_layers: 0, // Safe default for low-to-mid-range Android devices
-    });
+    let effectiveCtx = contextLength;
+    try {
+      this.nativeContext = await llamaRN.initLlama({
+        model: modelPath,
+        n_ctx: effectiveCtx,
+        n_threads: 4,
+        n_gpu_layers: 0, // Safe default for low-to-mid-range Android devices
+        use_mmap: true,
+        use_mlock: false,
+      });
+    } catch (primaryErr) {
+      logger.warn(
+        `Primary initLlama failed at n_ctx=${effectiveCtx}, retrying with low-RAM fallback (n_ctx=1024):`,
+        primaryErr
+      );
+      effectiveCtx = 1024;
+      try {
+        this.nativeContext = await llamaRN.initLlama({
+          model: modelPath,
+          n_ctx: effectiveCtx,
+          n_threads: 2,
+          n_gpu_layers: 0,
+          use_mmap: true,
+          use_mlock: false,
+        });
+      } catch (fallbackErr) {
+        const msg =
+          (fallbackErr as Error)?.message ||
+          (primaryErr as Error)?.message ||
+          'Failed to initialize GGUF model (insufficient RAM or unsupported GGUF architecture).';
+        throw new Error(msg);
+      }
+    }
 
     this.state = {
       isModelLoaded: true,
+      activeModelId: modelId ?? null,
       modelPath,
       activeArchitecture: architecture,
-      contextLength,
+      contextLength: effectiveCtx,
       tokensPerSecond: 0,
     };
 
@@ -194,6 +231,7 @@ export class BuliganLLMEngine {
       this.nativeContext = null;
     }
     this.state.isModelLoaded = false;
+    this.state.activeModelId = null;
     this.state.modelPath = null;
   }
 }

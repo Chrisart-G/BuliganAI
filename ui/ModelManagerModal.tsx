@@ -13,11 +13,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { llmEngine } from '../engine/llmEngine';
 import {
   CURATED_MODELS,
+  RECOMMENDED_BUNDLE_IDS,
   CuratedGGUFModel,
   isModelDownloaded,
   downloadModelGGUF,
   deleteModelGGUF,
   getModelLocalPath,
+  getActivatedModelIds,
+  setActivatedModelIds,
+  toggleActivatedModelId,
 } from '../core/modelManager';
 import { formatBytes } from '../core/deviceStats';
 
@@ -26,6 +30,7 @@ interface ModelManagerModalProps {
   activeModel: string;
   onModelLoaded?: (modelName: string) => void;
   onModelUnloaded?: () => void;
+  onActivatedModelsChanged?: (activatedIds: string[]) => void;
   onClose: () => void;
 }
 
@@ -34,77 +39,154 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   activeModel,
   onModelLoaded,
   onModelUnloaded,
+  onActivatedModelsChanged,
   onClose,
 }) => {
   const insets = useSafeAreaInsets();
   const isNativeAvailable = llmEngine.isNativeAvailable();
   const [downloadedMap, setDownloadedMap] = useState<Record<string, boolean>>({});
+  const [activatedIds, setActivatedIds] = useState<string[]>([]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [bundleDownloading, setBundleDownloading] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState(0);
   const [downloadBytesLabel, setDownloadBytesLabel] = useState('');
-  const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
+  const [activatingModelId, setActivatingModelId] = useState<string | null>(null);
 
-  const refreshDownloadedStatus = async () => {
+  const refreshStatus = async () => {
     const map: Record<string, boolean> = {};
     for (const m of CURATED_MODELS) {
       map[m.id] = await isModelDownloaded(m.filename);
     }
     setDownloadedMap(map);
+
+    // Filter out any activated IDs whose files were deleted
+    const savedActivated = await getActivatedModelIds();
+    const validActivated = savedActivated.filter((id) => map[id]);
+    if (validActivated.length !== savedActivated.length) {
+      await setActivatedModelIds(validActivated);
+    }
+    setActivatedIds(validActivated);
+    if (onActivatedModelsChanged) {
+      onActivatedModelsChanged(validActivated);
+    }
   };
 
   useEffect(() => {
     if (visible) {
-      refreshDownloadedStatus();
+      refreshStatus();
     }
   }, [visible]);
 
-  const handleDownload = async (model: CuratedGGUFModel) => {
+  const handleDownload = async (model: CuratedGGUFModel, silent = false) => {
     setDownloadingId(model.id);
     setDownloadPercent(0);
     setDownloadBytesLabel('Connecting...');
     try {
-      const localUri = await downloadModelGGUF(model, (percent, written, total) => {
+      await downloadModelGGUF(model, (percent, written, total) => {
         setDownloadPercent(percent);
         setDownloadBytesLabel(`${formatBytes(written)} / ${formatBytes(total)}`);
       });
-      await refreshDownloadedStatus();
-      Alert.alert('Download Complete', `${model.name} is saved offline on your phone!`);
+      await refreshStatus();
 
-      // Auto-load into llama.rn if native engine is available
-      if (isNativeAvailable) {
-        await handleLoadIntoRam(model, localUri);
+      // Auto-activate right after download
+      const next = await toggleActivatedModelId(model.id);
+      const ensured = next.includes(model.id) ? next : [...next, model.id];
+      await setActivatedModelIds(ensured);
+      setActivatedIds(ensured);
+      if (onActivatedModelsChanged) onActivatedModelsChanged(ensured);
+
+      if (!silent) {
+        Alert.alert(
+          'Downloaded & Activated!',
+          `${model.name} is saved offline and activated. BuliganAI will automatically use it when answering your questions.`
+        );
       }
     } catch (err: unknown) {
-      Alert.alert(
-        'Download Failed',
-        (err as Error).message || 'Check your Wi-Fi connection and available storage.'
-      );
+      if (!silent) {
+        Alert.alert(
+          'Download Failed',
+          (err as Error).message || 'Check your Wi-Fi connection and available storage.'
+        );
+      }
+      throw err;
     } finally {
       setDownloadingId(null);
     }
   };
 
-  const handleLoadIntoRam = async (model: CuratedGGUFModel, customPath?: string) => {
-    if (!isNativeAvailable) {
+  const handleDownloadRecommendedBundle = async () => {
+    if (downloadingId || bundleDownloading) return;
+    const bundleModels = CURATED_MODELS.filter((m) => RECOMMENDED_BUNDLE_IDS.includes(m.id));
+    const missing = bundleModels.filter((m) => !downloadedMap[m.id]);
+
+    if (missing.length === 0) {
+      // Just activate all bundle models
+      const merged = Array.from(new Set([...activatedIds, ...RECOMMENDED_BUNDLE_IDS]));
+      await setActivatedModelIds(merged);
+      setActivatedIds(merged);
+      if (onActivatedModelsChanged) onActivatedModelsChanged(merged);
       Alert.alert(
-        'Standalone APK Required',
-        'Expo Go cannot run native C++ llama.rn. Install your Standalone APK (npm run build:apk) to load this GGUF brain into RAM.'
+        'Bundle Activated!',
+        'Sailor2 1B (PH/Hiligaynon) + Gemma 3 1B (English) are both activated. BuliganAI will automatically pick the best model for each question.'
       );
       return;
     }
 
-    setLoadingModelId(model.id);
+    setBundleDownloading(true);
     try {
-      const path = customPath || getModelLocalPath(model.filename);
-      const ok = await llmEngine.loadModel(path, model.architecture, 2048);
-      if (ok) {
-        if (onModelLoaded) onModelLoaded(model.name);
-        Alert.alert('AI Brain Active!', `${model.name} is now loaded in RAM and running 100% offline.`);
+      for (const m of missing) {
+        await handleDownload(m, true);
       }
+      Alert.alert(
+        'Recommended Bundle Ready!',
+        'Sailor2 1B (PH/Hiligaynon) + Gemma 3 1B (English) are downloaded and activated. Smart Routing is now ON!'
+      );
     } catch (err: unknown) {
-      Alert.alert('Load Error', (err as Error).message || 'Failed to initialize GGUF model.');
+      Alert.alert(
+        'Bundle Download Interrupted',
+        (err as Error).message || 'Check your Wi-Fi connection and storage space.'
+      );
     } finally {
-      setLoadingModelId(null);
+      setBundleDownloading(false);
+    }
+  };
+
+  const handleToggleActivate = async (model: CuratedGGUFModel) => {
+    const isCurrentlyActivated = activatedIds.includes(model.id);
+    setActivatingModelId(model.id);
+    try {
+      const next = await toggleActivatedModelId(model.id);
+      setActivatedIds(next);
+      if (onActivatedModelsChanged) onActivatedModelsChanged(next);
+
+      if (isCurrentlyActivated) {
+        // If we deactivated the currently loaded RAM model, release it to free RAM
+        if (llmEngine.getState().activeModelId === model.id) {
+          await llmEngine.releaseModel();
+          if (onModelUnloaded) onModelUnloaded();
+        }
+      } else {
+        // Warm-load if native engine is available and no model is loaded yet
+        if (isNativeAvailable && !llmEngine.getState().isModelLoaded) {
+          try {
+            const path = getModelLocalPath(model.filename);
+            const ok = await llmEngine.loadModel(path, model.architecture, 2048, model.id);
+            if (ok && onModelLoaded) {
+              onModelLoaded(model.name);
+            }
+          } catch (loadErr) {
+            // Still keep it activated; Smart Router will retry or fall back gracefully
+            Alert.alert(
+              'Activated (Standby)',
+              `${model.name} is activated, but could not warm-load right now: ${
+                (loadErr as Error).message || 'Low RAM or incompatible device'
+              }. If you have another model activated, BuliganAI will automatically fall back to it.`
+            );
+          }
+        }
+      }
+    } finally {
+      setActivatingModelId(null);
     }
   };
 
@@ -115,20 +197,36 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          if (llmEngine.getState().activeModelId === model.id) {
+            await llmEngine.releaseModel();
+            if (onModelUnloaded) onModelUnloaded();
+          }
+          const next = activatedIds.filter((id) => id !== model.id);
+          await setActivatedModelIds(next);
+          setActivatedIds(next);
+          if (onActivatedModelsChanged) onActivatedModelsChanged(next);
+
           await deleteModelGGUF(model.filename);
-          await refreshDownloadedStatus();
+          await refreshStatus();
         },
       },
     ]);
   };
 
-  const handleDisableModel = async () => {
+  const handleDisableAll = async () => {
     await llmEngine.releaseModel();
+    await setActivatedModelIds([]);
+    setActivatedIds([]);
+    if (onActivatedModelsChanged) onActivatedModelsChanged([]);
     if (onModelUnloaded) onModelUnloaded();
-    Alert.alert('Model Disabled', 'Active GGUF model unloaded from RAM. Offline RAG mode is active.');
+    Alert.alert(
+      'All Models Deactivated',
+      'RAM freed. BuliganAI will use the instant Offline RAG knowledge base.'
+    );
   };
 
   const engineState = llmEngine.getState();
+  const activeCount = activatedIds.length;
 
   return (
     <Modal visible={visible} transparent animationType="slide">
@@ -136,41 +234,75 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
         <View style={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 14 }]}>
           <Text style={styles.title}>Offline AI Brain Manager</Text>
           <Text style={styles.subtitle}>
-            Download a GGUF model once over Wi-Fi, then run 100% offline forever.
+            Activate one or more downloaded models. When multiple models are activated, BuliganAI
+            automatically picks the best one for your language & question.
           </Text>
 
           {/* Runtime Status Banner */}
           <View style={styles.statusCard}>
-            <Text style={styles.cardTitle}>ENGINE STATUS</Text>
+            <Text style={styles.cardTitle}>ENGINE & ROUTER STATUS</Text>
             <Text style={styles.modelName}>
-              {engineState.isModelLoaded
-                ? `🟢 Native llama.rn Active (${activeModel})`
+              {activeCount > 1
+                ? `🟢 Smart Router Active (${activeCount} models activated)`
+                : activeCount === 1
+                ? `🟢 1 Model Activated (${
+                    CURATED_MODELS.find((m) => m.id === activatedIds[0])?.name || activeModel
+                  })`
                 : isNativeAvailable
-                ? '🟡 Native llama.rn Ready — Download & Load a model below'
-                : '🟠 Expo Go Mode (Build Standalone APK to activate llama.rn)'}
+                ? '🟡 Native llama.rn Ready — Download & Activate a model below'
+                : '🟠 Expo Go Mode (Build Standalone APK to run llama.rn)'}
             </Text>
             {engineState.isModelLoaded && (
-              <TouchableOpacity style={styles.disableBtn} onPress={handleDisableModel}>
-                <Text style={styles.disableBtnText}>🔌 Disable / Unload Model (Free RAM)</Text>
+              <Text style={styles.ramLoadedText}>
+                In RAM now: {activeModel} (n_ctx: {engineState.contextLength})
+              </Text>
+            )}
+            {(activeCount > 0 || engineState.isModelLoaded) && (
+              <TouchableOpacity style={styles.disableBtn} onPress={handleDisableAll}>
+                <Text style={styles.disableBtnText}>🔌 Deactivate All & Free RAM</Text>
               </TouchableOpacity>
             )}
           </View>
 
+          {/* 1-Tap Recommended Bilingual Bundle */}
+          <TouchableOpacity
+            style={[
+              styles.bundleBtn,
+              (downloadingId !== null || bundleDownloading) && styles.disabledBtn,
+            ]}
+            onPress={handleDownloadRecommendedBundle}
+            disabled={downloadingId !== null || bundleDownloading}
+          >
+            <Text style={styles.bundleTitle}>
+              ⚡ 1-Tap Bilingual Bundle (Sailor2 1B + Gemma 3 1B)
+            </Text>
+            <Text style={styles.bundleSub}>
+              ~1.55 GB total • Best PH/Hiligaynon + Fast English with automatic Smart Routing
+            </Text>
+          </TouchableOpacity>
+
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
             {CURATED_MODELS.map((model) => {
               const isDownloaded = downloadedMap[model.id];
+              const isActivated = activatedIds.includes(model.id);
               const isDownloading = downloadingId === model.id;
-              const isLoading = loadingModelId === model.id;
+              const isActivating = activatingModelId === model.id;
 
               return (
-                <View key={model.id} style={styles.modelCard}>
+                <View
+                  key={model.id}
+                  style={[styles.modelCard, isActivated && styles.modelCardActive]}
+                >
                   <View style={styles.modelHeader}>
                     <Text style={styles.itemTitle}>{model.name}</Text>
                     <Text style={styles.ramPill}>{model.recommendedRam}</Text>
                   </View>
-                  <Text style={styles.itemSize}>
-                    Size: {model.sizeLabel} • Format: GGUF ({model.architecture.toUpperCase()})
-                  </Text>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.itemSize}>
+                      {model.sizeLabel} • GGUF ({model.architecture.toUpperCase()})
+                    </Text>
+                    {model.badge && <Text style={styles.badgePill}>{model.badge}</Text>}
+                  </View>
                   <Text style={styles.itemDesc}>{model.description}</Text>
 
                   {isDownloading ? (
@@ -185,14 +317,16 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                   ) : isDownloaded ? (
                     <View style={styles.actionRow}>
                       <TouchableOpacity
-                        style={styles.loadBtn}
-                        onPress={() => handleLoadIntoRam(model)}
-                        disabled={isLoading}
+                        style={[styles.activateBtn, isActivated && styles.activatedBtn]}
+                        onPress={() => handleToggleActivate(model)}
+                        disabled={isActivating}
                       >
-                        {isLoading ? (
+                        {isActivating ? (
                           <ActivityIndicator color="#FFFFFF" size="small" />
                         ) : (
-                          <Text style={styles.btnText}>⚡ Load AI Brain</Text>
+                          <Text style={styles.btnText}>
+                            {isActivated ? '✅ Activated (Tap to Turn Off)' : '⚡ Activate Model'}
+                          </Text>
                         )}
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -204,9 +338,12 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                     </View>
                   ) : (
                     <TouchableOpacity
-                      style={styles.downloadBtn}
+                      style={[
+                        styles.downloadBtn,
+                        (downloadingId !== null || bundleDownloading) && styles.disabledBtn,
+                      ]}
                       onPress={() => handleDownload(model)}
-                      disabled={downloadingId !== null}
+                      disabled={downloadingId !== null || bundleDownloading}
                     >
                       <Text style={styles.btnText}>⬇️ Download Once ({model.sizeLabel})</Text>
                     </TouchableOpacity>
@@ -241,7 +378,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 20,
-    maxHeight: '85%',
+    maxHeight: '88%',
     borderWidth: 1,
     borderColor: '#334155',
   },
@@ -254,7 +391,8 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     fontSize: 12,
     marginTop: 4,
-    marginBottom: 12,
+    marginBottom: 10,
+    lineHeight: 17,
   },
   statusCard: {
     backgroundColor: '#1E293B',
@@ -262,7 +400,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#334155',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   cardTitle: {
     color: '#64748B',
@@ -275,6 +413,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     marginTop: 4,
+  },
+  ramLoadedText: {
+    color: '#94A3B8',
+    fontSize: 11,
+    marginTop: 2,
   },
   disableBtn: {
     marginTop: 10,
@@ -290,8 +433,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  bundleBtn: {
+    backgroundColor: '#1E3A8A',
+    borderWidth: 1,
+    borderColor: '#3B82F6',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  bundleTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  bundleSub: {
+    color: '#BFDBFE',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  disabledBtn: {
+    opacity: 0.5,
+  },
   list: {
-    maxHeight: 340,
+    maxHeight: 330,
   },
   modelCard: {
     backgroundColor: '#1E293B',
@@ -301,10 +466,15 @@ const styles = StyleSheet.create({
     borderColor: '#334155',
     marginBottom: 10,
   },
+  modelCardActive: {
+    borderColor: '#22C55E',
+    backgroundColor: '#132A24',
+  },
   modelHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   itemTitle: {
     color: '#F8FAFC',
@@ -321,16 +491,30 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 6,
   },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
   itemSize: {
     color: '#38BDF8',
     fontSize: 11,
     fontWeight: '600',
-    marginTop: 4,
+  },
+  badgePill: {
+    color: '#FDE047',
+    fontSize: 10,
+    fontWeight: '700',
+    backgroundColor: 'rgba(234, 179, 8, 0.16)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
   itemDesc: {
     color: '#94A3B8',
     fontSize: 12,
-    marginTop: 4,
+    marginTop: 5,
     lineHeight: 17,
   },
   progressBox: {
@@ -364,12 +548,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
   },
-  loadBtn: {
+  activateBtn: {
     flex: 1,
-    backgroundColor: '#16A34A',
+    backgroundColor: '#0284C7',
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
+  },
+  activatedBtn: {
+    backgroundColor: '#16A34A',
   },
   deleteBtn: {
     paddingHorizontal: 14,

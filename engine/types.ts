@@ -14,6 +14,7 @@ export interface FormattedMessage {
 
 export interface LLMEngineState {
   isModelLoaded: boolean;
+  activeModelId: string | null;
   modelPath: string | null;
   activeArchitecture: ModelArchitecture;
   contextLength: number;
