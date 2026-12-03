@@ -20,11 +20,11 @@ export function truncateContextWindow(
   const systemTokens = systemMessage ? estimateTokenCount(systemMessage.content) : 0;
   let remainingBudget = allowedPromptTokens - systemTokens;
 
-  // Slide backwards (keep newest messages)
+  // Slide backwards (keep newest messages), always preserving at least the latest turn
   const keptTurns: FormattedMessage[] = [];
   for (let i = chatTurns.length - 1; i >= 0; i--) {
     const turnTokens = estimateTokenCount(chatTurns[i].content);
-    if (remainingBudget - turnTokens < 0) {
+    if (keptTurns.length > 0 && remainingBudget - turnTokens < 0) {
       break;
     }
     keptTurns.unshift(chatTurns[i]);
