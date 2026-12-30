@@ -11,12 +11,18 @@ describe('BuliganAI User Authentication & Offline Registration Tests', () => {
     expect(hash1).not.toBe(hash3);
   });
 
-  it('contains verified list of 20 Hinigaran barangays', () => {
-    expect(HINIGARAN_BARANGAYS).toContain('Poblacion 1');
-    expect(HINIGARAN_BARANGAYS).toContain('Poblacion 2');
+  it('contains official PSA list of 24 Hinigaran barangays', () => {
+    expect(HINIGARAN_BARANGAYS).toContain('Barangay I (Pob.)');
+    expect(HINIGARAN_BARANGAYS).toContain('Barangay II (Pob.)');
+    expect(HINIGARAN_BARANGAYS).toContain('Barangay III (Pob.)');
+    expect(HINIGARAN_BARANGAYS).toContain('Barangay IV (Pob.)');
+    expect(HINIGARAN_BARANGAYS).toContain('Baga-as');
+    expect(HINIGARAN_BARANGAYS).toContain('Camba-og');
+    expect(HINIGARAN_BARANGAYS).toContain('Narauis');
+    expect(HINIGARAN_BARANGAYS).toContain('Pilar');
     expect(HINIGARAN_BARANGAYS).toContain('Tagda');
     expect(HINIGARAN_BARANGAYS).toContain('Gargato');
     expect(HINIGARAN_BARANGAYS).toContain('Miranda');
-    expect(HINIGARAN_BARANGAYS.length).toBe(20);
+    expect(HINIGARAN_BARANGAYS.length).toBe(24);
   });
 });

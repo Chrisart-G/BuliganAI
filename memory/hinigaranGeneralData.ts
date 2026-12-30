@@ -8,7 +8,7 @@ export interface LocalLandmark {
 export const HINIGARAN_LANDMARKS: LocalLandmark[] = [
   {
     name: 'St. Mary Magdalene Parish Church & Hinigaran Public Plaza',
-    location: 'Poblacion 1, Town Center',
+    location: 'Barangay I (Pob.), Town Center',
     descriptionEn:
       'The historic heart of Hinigaran, featuring the centuries-old parish church and the lively town plaza where community gatherings and the Hinugyaw Festival take place.',
     descriptionHil:
@@ -24,7 +24,7 @@ export const HINIGARAN_LANDMARKS: LocalLandmark[] = [
   },
   {
     name: 'Hinigaran Civic Cultural Center (Municipal Gymnasium)',
-    location: 'Poblacion 1, adjacent to Municipal Hall',
+    location: 'Barangay I (Pob.), adjacent to Municipal Hall',
     descriptionEn:
       'Major venue for sports, municipal events, and also serves as the primary high-capacity evacuation center with a standby generator.',
     descriptionHil:

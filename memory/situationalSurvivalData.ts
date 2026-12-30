@@ -81,23 +81,23 @@ export const SITUATIONAL_SURVIVAL_GUIDES: SituationalGuide[] = [
   },
   {
     id: 'storm_surge',
-    titleEn: 'Storm Surge & Coastal Flooding (Gargato, Miranda, Bocana, Calapi)',
+    titleEn: 'Storm Surge & Coastal Flooding (Gargato, Miranda, Calapi, Tuguis)',
     titleHil: 'Storm Surge / Daku nga Balod sa Baybayon',
     keywords: /(storm surge|tsunami|balod|seawall|coastal|baybay|receding water|high tide)/i,
     stepsEn:
       '🌊 **STORM SURGE / COASTAL EMERGENCY (HINIGARAN COASTAL BARANGAYS):**\n\n' +
-      '1. **Evacuate inland/uphill IMMEDIATELY**: If you live in coastal barangays (Gargato, Miranda, Bocana, Calapi, Tuguis), move inland BEFORE the typhoon makes landfall.\n' +
+      '1. **Evacuate inland/uphill IMMEDIATELY**: If you live in coastal barangays (Gargato, Miranda, Calapi, Tuguis), move inland BEFORE the typhoon makes landfall.\n' +
       '2. **Warning sign**: If the sea suddenly pulls back unusually far, a dangerous surge or tsunami may follow—run to higher ground immediately.\n' +
       '3. **Never stay near seawalls or river mouths** during typhoon signals.\n\n' +
       '📞 **MDRRMO Hinigaran**: 0920-918-2838',
     stepsHil:
       '🌊 **STORM SURGE / BALOD SA BAYBAYON SANG HINIGARAN:**\n\n' +
-      '1. **Mag-evacuate gilayon palayo sa baybay**: Ang mga residente sang Gargato, Miranda, Bocana, Calapi, kag Tuguis dapat magsaylo sa mataas nga lugar ANTES mag-abot ang bagyo.\n' +
+      '1. **Mag-evacuate gilayon palayo sa baybay**: Ang mga residente sang Gargato, Miranda, Calapi, kag Tuguis dapat magsaylo sa mataas nga lugar ANTES mag-abot ang bagyo.\n' +
       '2. **Senyales sang peligro**: Kung gulpi maghunas sang tuman ang dagat, magdalagan gilayon sa mataas nga lugar.\n' +
       '3. **Indi magpabilin malapit sa seawall** ukon suba.\n\n' +
       '📞 **MDRRMO Hinigaran**: 0920-918-2838',
     ragSummary:
-      'STORM SURGE: Coastal Hinigaran barangays (Gargato, Miranda, Bocana, Calapi, Tuguis) must evacuate inland/uphill before landfall. Rapidly receding sea = immediate danger. Call MDRRMO 0920-918-2838.',
+      'STORM SURGE: Coastal Hinigaran barangays (Gargato, Miranda, Calapi, Tuguis) must evacuate inland/uphill before landfall. Rapidly receding sea = immediate danger. Call MDRRMO 0920-918-2838.',
   },
   {
     id: 'electrocution',
@@ -154,13 +154,13 @@ export const SITUATIONAL_SURVIVAL_GUIDES: SituationalGuide[] = [
       '1. **Wash immediately**: Thoroughly wash feet, legs, and any cuts with clean water and soap as soon as you exit floodwater.\n' +
       '2. **Visit Hinigaran RHU within 24–48 hours**: Ask a health worker about **prophylaxis** (preventive medication)—especially if you had an open wound.\n' +
       '3. **Watch for symptoms** (fever, calf muscle pain, red eyes, headache, yellowing skin) for up to 2 weeks and seek medical care immediately.\n\n' +
-      '🏥 **Hinigaran Rural Health Unit (RHU)**: Poblacion 1 — 📞 **0919-834-5510**',
+      '🏥 **Hinigaran Rural Health Unit (RHU)**: Barangay I (Pob.) — 📞 **0919-834-5510**',
     stepsHil:
       '🦠 **LEPTOSPIROSIS KAG PAGLUBOG SA BAHA:**\n\n' +
       '1. **Hugas gilayon**: Hugasi sing maayo ang tiil kag pilas gamit ang matinlo nga tubig kag sabon.\n' +
       '2. **Magkadto sa Hinigaran RHU sa sulod sang 24–48 oras** para sa prophylaxis (bulong kontra leptospirosis), labi na kung may pilas ka.\n' +
       '3. **Bantayi ang sintomas**: Hilanat, sakit sa batiis, mapula nga mata, sakit sang ulo—magpakonsulta gilayon.\n\n' +
-      '🏥 **Hinigaran RHU**: Poblacion 1 — 📞 **0919-834-5510**',
+      '🏥 **Hinigaran RHU**: Barangay I (Pob.) — 📞 **0919-834-5510**',
     ragSummary:
       'LEPTOSPIROSIS: Wash thoroughly with soap and clean water after floodwater exposure. Visit Hinigaran RHU (0919-834-5510) within 24-48h for prophylaxis, especially with open wounds.',
   },

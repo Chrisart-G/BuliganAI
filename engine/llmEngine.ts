@@ -61,6 +61,7 @@ function tryLoadLlamaRN(): LlamaRNModule | null {
 export class BuliganLLMEngine {
   private nativeContext: NativeLlamaContext | null = null;
   private appStateSub: { remove: () => void } | null = null;
+  private isGenerating: boolean = false;
 
   private state: LLMEngineState = {
     isModelLoaded: false,
@@ -145,11 +146,12 @@ export class BuliganLLMEngine {
       tokensPerSecond: 0,
     };
 
-    // Low-RAM lifecycle guard: listen to AppState backgrounding
+    // Low-RAM lifecycle guard: release native context when backgrounded and idle
     if (!this.appStateSub) {
       this.appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-        if (nextState === 'background' && this.nativeContext) {
-          logger.info('App backgrounded — preserving memory safety.');
+        if (nextState === 'background' && this.nativeContext && !this.isGenerating) {
+          logger.info('App backgrounded while idle — releasing GGUF context to free RAM.');
+          void this.releaseModel();
         }
       });
     }
@@ -180,37 +182,42 @@ export class BuliganLLMEngine {
     let streamedText = '';
     let tokenCount = 0;
 
-    const result = await this.nativeContext.completion(
-      {
-        prompt: formattedPrompt,
-        n_predict: params?.maxTokens ?? 256,
-        temperature: params?.temperature ?? 0.4,
-        top_p: params?.topP ?? 0.9,
-        stop: stopTokens,
-      },
-      (data) => {
-        if (data.token) {
-          streamedText += data.token;
-          tokenCount++;
-          if (onToken) {
-            onToken(data.token);
+    this.isGenerating = true;
+    try {
+      const result = await this.nativeContext.completion(
+        {
+          prompt: formattedPrompt,
+          n_predict: params?.maxTokens ?? 256,
+          temperature: params?.temperature ?? 0.4,
+          top_p: params?.topP ?? 0.9,
+          stop: stopTokens,
+        },
+        (data) => {
+          if (data.token) {
+            streamedText += data.token;
+            tokenCount++;
+            if (onToken) {
+              onToken(data.token);
+            }
           }
         }
-      }
-    );
+      );
 
-    const durationSeconds = Math.max((Date.now() - startTime) / 1000, 0.05);
-    const tps =
-      result.timings?.predicted_per_second ??
-      parseFloat((tokenCount / durationSeconds).toFixed(1));
+      const durationSeconds = Math.max((Date.now() - startTime) / 1000, 0.05);
+      const tps =
+        result.timings?.predicted_per_second ??
+        parseFloat((tokenCount / durationSeconds).toFixed(1));
 
-    this.state.tokensPerSecond = parseFloat(tps.toFixed(1));
+      this.state.tokensPerSecond = parseFloat(tps.toFixed(1));
 
-    return {
-      text: (result.text || streamedText).trim(),
-      tokensPerSecond: this.state.tokensPerSecond,
-      totalTokens: result.timings?.predicted_n ?? tokenCount,
-    };
+      return {
+        text: (result.text || streamedText).trim(),
+        tokensPerSecond: this.state.tokensPerSecond,
+        totalTokens: result.timings?.predicted_n ?? tokenCount,
+      };
+    } finally {
+      this.isGenerating = false;
+    }
   }
 
   public async stopGeneration(): Promise<void> {

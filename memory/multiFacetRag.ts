@@ -10,7 +10,7 @@ import { HazardType } from '../ui/HazardSelector';
 
 /**
  * Multi-Facet Offline RAG Context Builder.
- * For compound emergencies (e.g., "injured in a landslide in Brgy. Bais"),
+ * For compound emergencies (e.g., "injured in a landslide in Brgy. Bato"),
  * retrieves Situational Survival + Hazard Protocol + First-Aid Triage + Hinigaran Local Data simultaneously
  * so the on-device LLM (llama.rn) can synthesize one natural, accurate response.
  */
@@ -70,7 +70,7 @@ export async function buildMultiFacetHinigaranContext(
     sections.push(`[EVACUATION CENTER]: ${ecStr}`);
   } else if (/(evac|shelter|center|trapped|rescue)/i.test(q)) {
     sections.push(
-      '[MAIN EVACUATION CENTERS]: Poblacion 1 (Hinigaran Civic Center Gym), Tagda (Tagda Elem. Covered Court), Gargato (Gargato Coastal Center), Miranda (Miranda Multi-Purpose Center), Bais (Bais Brgy. Hall).'
+      '[MAIN EVACUATION CENTERS]: Barangay I (Pob.) (Hinigaran Civic Center Gym), Tagda (Tagda Elem. Covered Court), Gargato (Gargato Coastal Center), Miranda (Miranda Multi-Purpose Center), Bato (Bato Brgy. Hall).'
     );
   }
 
