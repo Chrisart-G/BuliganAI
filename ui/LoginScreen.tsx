@@ -3,7 +3,7 @@ import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
   Alert,
@@ -11,14 +11,17 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../core/AuthContext';
+import { useSettings } from '../core/SettingsContext';
+import { AdminSession } from '../core/supabaseClient';
 import { SafeScreen } from './SafeScreen';
 import { AdminLoginModal } from './AdminLoginModal';
 
 interface LoginScreenProps {
   onNavigateToSignUp: () => void;
   onLoginSuccess: () => void;
-  onAdminLoginSuccess?: () => void;
+  onAdminLoginSuccess?: (session?: AdminSession | null) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
@@ -27,6 +30,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onAdminLoginSuccess,
 }) => {
   const { login, isLoading } = useAuth();
+  const { theme } = useSettings();
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [secretTapCount, setSecretTapCount] = useState(0);
@@ -67,65 +71,139 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.headerBox}>
-            <Text style={styles.badge}>OFFLINE-FIRST DISASTER ASSISTANT</Text>
-            <TouchableOpacity activeOpacity={0.9} onPress={handleSecretTitleTap}>
-              <Text style={styles.title}>BuliganAI</Text>
-            </TouchableOpacity>
-            <Text style={styles.subtitle}>Municipality of Hinigaran • Negros Occidental</Text>
+          {/* Editorial Hero Header */}
+          <View style={styles.heroBox}>
+            <Pressable
+              style={[styles.logoMark, { backgroundColor: theme.bentoVoiceBg }]}
+              onPress={handleSecretTitleTap}
+              accessibilityLabel="BuliganAI logo"
+            >
+              <Ionicons name="shield-checkmark" size={32} color={theme.bentoVoiceText} />
+            </Pressable>
+
+            <View
+              style={[
+                styles.offlinePill,
+                { backgroundColor: theme.bentoEvacBg, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="cloud-offline-outline" size={13} color={theme.bentoEvacText} />
+              <Text style={[styles.offlinePillText, { color: theme.bentoEvacText }]}>
+                100% Offline-Resilient
+              </Text>
+            </View>
+
+            <Pressable onPress={handleSecretTitleTap}>
+              <Text style={[styles.title, { color: theme.text }]}>BuliganAI</Text>
+            </Pressable>
+            <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+              Your local emergency & disaster assistant for the Municipality of Hinigaran, Negros
+              Occidental.
+            </Text>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.cardHeader}>Citizen Login</Text>
+          {/* Clean Modern Soft Surface Card */}
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.cardHeader, { color: theme.text }]}>Citizen Sign In</Text>
 
-            <Text style={styles.label}>Mobile Phone Number</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="09XX-XXX-XXXX"
-              placeholderTextColor="#64748B"
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
-              accessibilityLabel="Mobile Phone Number input"
-            />
+            <Text style={[styles.label, { color: theme.textSubtle }]}>Mobile Phone Number</Text>
+            <View
+              style={[
+                styles.inputWrap,
+                { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="call-outline" size={18} color={theme.textSubtle} />
+              <TextInput
+                style={[styles.input, { color: theme.text }]}
+                placeholder="09XX-XXX-XXXX"
+                placeholderTextColor={theme.textSubtle}
+                keyboardType="phone-pad"
+                value={phone}
+                onChangeText={setPhone}
+                accessibilityLabel="Mobile Phone Number input"
+              />
+            </View>
 
-            <Text style={styles.label}>4-Digit Emergency PIN</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="••••"
-              placeholderTextColor="#64748B"
-              keyboardType="numeric"
-              secureTextEntry
-              maxLength={4}
-              value={pin}
-              onChangeText={setPin}
-              accessibilityLabel="4-Digit PIN input"
-            />
+            <Text style={[styles.label, { color: theme.textSubtle }]}>4-Digit Emergency PIN</Text>
+            <View
+              style={[
+                styles.inputWrap,
+                { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="lock-closed-outline" size={18} color={theme.textSubtle} />
+              <TextInput
+                style={[styles.input, { color: theme.text, letterSpacing: 6 }]}
+                placeholder="••••"
+                placeholderTextColor={theme.textSubtle}
+                keyboardType="numeric"
+                secureTextEntry
+                maxLength={4}
+                value={pin}
+                onChangeText={setPin}
+                accessibilityLabel="4-Digit PIN input"
+              />
+            </View>
 
-            <TouchableOpacity
-              style={styles.button}
+            {/* Visual 4-Dot PIN Indicator */}
+            <View style={styles.pinDotsRow}>
+              {[0, 1, 2, 3].map((idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.pinDot,
+                    {
+                      backgroundColor:
+                        idx < pin.length ? theme.accentPurple : theme.surfaceMuted,
+                      borderColor: idx < pin.length ? theme.accentPurple : theme.border,
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.primaryButton,
+                { backgroundColor: theme.primary, opacity: pressed ? 0.88 : 1 },
+              ]}
               onPress={handleLogin}
               disabled={isLoading}
               accessibilityRole="button"
               accessibilityLabel="Log In"
             >
               {isLoading ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={theme.onPrimary} />
               ) : (
-                <Text style={styles.buttonText}>Log In (Works Offline)</Text>
+                <>
+                  <Text style={[styles.primaryButtonText, { color: theme.onPrimary }]}>
+                    Log In (Offline Ready)
+                  </Text>
+                  <Ionicons name="arrow-forward" size={18} color={theme.onPrimary} />
+                </>
               )}
-            </TouchableOpacity>
+            </Pressable>
 
-            <TouchableOpacity
+            <Pressable
               style={styles.switchButton}
               onPress={onNavigateToSignUp}
+              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Switch to Sign Up"
             >
-              <Text style={styles.switchText}>
-                Wala pa account? <Text style={styles.switchHighlight}>Register diri</Text>
+              <Text style={[styles.switchText, { color: theme.textMuted }]}>
+                Wala pa account?{' '}
+                <Text style={[styles.switchHighlight, { color: theme.accentPurple }]}>
+                  Register diri
+                </Text>
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -133,9 +211,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <AdminLoginModal
         visible={adminModalVisible}
         onClose={() => setAdminModalVisible(false)}
-        onAdminAuthenticated={() => {
+        onAdminAuthenticated={(session) => {
           setAdminModalVisible(false);
-          if (onAdminLoginSuccess) onAdminLoginSuccess();
+          if (onAdminLoginSuccess) onAdminLoginSuccess(session);
         }}
       />
     </SafeScreen>
@@ -143,87 +221,117 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
+  flex: { flex: 1 },
   container: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 20,
+    padding: 22,
   },
-  headerBox: {
-    alignItems: 'center',
+  heroBox: {
+    alignItems: 'flex-start',
     marginBottom: 24,
   },
-  badge: {
-    color: '#38BDF8',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginBottom: 4,
+  logoMark: {
+    width: 64,
+    height: 64,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  offlinePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  offlinePillText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   title: {
-    color: '#FFFFFF',
-    fontSize: 32,
+    fontSize: 36,
     fontWeight: '900',
+    letterSpacing: -0.8,
   },
   subtitle: {
-    color: '#94A3B8',
-    fontSize: 12,
-    marginTop: 4,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
   },
   card: {
-    backgroundColor: '#1E293B',
-    borderRadius: 16,
-    padding: 20,
+    borderRadius: 28,
+    padding: 22,
     borderWidth: 1,
-    borderColor: '#334155',
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
   },
   cardHeader: {
-    color: '#F8FAFC',
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 16,
+    fontSize: 19,
+    fontWeight: '800',
+    marginBottom: 12,
   },
   label: {
-    color: '#94A3B8',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 6,
-    marginTop: 10,
+    marginTop: 12,
+  },
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    height: 50,
+    gap: 10,
   },
   input: {
-    backgroundColor: '#0F172A',
-    color: '#FFFFFF',
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  pinDotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  pinDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#334155',
-    fontSize: 14,
   },
-  button: {
-    backgroundColor: '#2563EB',
-    borderRadius: 8,
-    paddingVertical: 12,
+  primaryButton: {
+    flexDirection: 'row',
+    justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 20,
+    gap: 8,
+    borderRadius: 999,
+    height: 52,
+    marginTop: 22,
   },
-  buttonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
+  primaryButtonText: {
+    fontWeight: '800',
+    fontSize: 15,
   },
   switchButton: {
-    marginTop: 16,
+    marginTop: 18,
     alignItems: 'center',
   },
   switchText: {
-    color: '#94A3B8',
     fontSize: 13,
+    fontWeight: '500',
   },
   switchHighlight: {
-    color: '#38BDF8',
-    fontWeight: '700',
+    fontWeight: '800',
   },
 });

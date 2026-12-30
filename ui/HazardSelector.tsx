@@ -1,5 +1,7 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSettings } from '../core/SettingsContext';
 
 export type HazardType = 'all' | 'typhoon' | 'flood' | 'earthquake' | 'fire' | 'landslide';
 
@@ -8,35 +10,65 @@ interface HazardSelectorProps {
   onSelectHazard: (hazard: HazardType) => void;
 }
 
-const HAZARDS: { id: HazardType; label: string; icon: string }[] = [
-  { id: 'all', label: 'General', icon: '🚨' },
-  { id: 'typhoon', label: 'Bagyo / Typhoon', icon: '🌀' },
-  { id: 'flood', label: 'Baha / Flood', icon: '🌊' },
-  { id: 'earthquake', label: 'Linog / Quake', icon: '🏚️' },
-  { id: 'fire', label: 'Sunog / Fire', icon: '🔥' },
-  { id: 'landslide', label: 'Landslide', icon: '⛰️' },
+const HAZARDS: { id: HazardType; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: 'all', label: 'General', icon: 'sparkles-outline' },
+  { id: 'typhoon', label: 'Typhoon', icon: 'thunderstorm-outline' },
+  { id: 'flood', label: 'Flood', icon: 'water-outline' },
+  { id: 'earthquake', label: 'Quake', icon: 'pulse-outline' },
+  { id: 'fire', label: 'Fire', icon: 'flame-outline' },
+  { id: 'landslide', label: 'Landslide', icon: 'warning-outline' },
 ];
 
 export const HazardSelector: React.FC<HazardSelectorProps> = ({
   selectedHazard,
   onSelectHazard,
 }) => {
+  const { theme } = useSettings();
+
   return (
-    <View style={styles.container}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: theme.bg, borderBottomColor: theme.border },
+      ]}
+    >
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.scroll}
+      >
         {HAZARDS.map((h) => {
           const isSelected = selectedHazard === h.id;
           return (
-            <TouchableOpacity
+            <Pressable
               key={h.id}
+              hitSlop={4}
               accessibilityRole="button"
               accessibilityLabel={`Select hazard category ${h.label}`}
-              style={[styles.chip, isSelected && styles.chipSelected]}
+              style={({ pressed }) => [
+                styles.chip,
+                {
+                  backgroundColor: isSelected ? theme.primary : theme.surface,
+                  borderColor: isSelected ? theme.primary : theme.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
               onPress={() => onSelectHazard(h.id)}
             >
-              <Text style={styles.icon}>{h.icon}</Text>
-              <Text style={[styles.label, isSelected && styles.labelSelected]}>{h.label}</Text>
-            </TouchableOpacity>
+              <Ionicons
+                name={h.icon}
+                size={14}
+                color={isSelected ? theme.onPrimary : theme.textMuted}
+              />
+              <Text
+                style={[
+                  styles.label,
+                  { color: isSelected ? theme.onPrimary : theme.textMuted },
+                ]}
+              >
+                {h.label}
+              </Text>
+            </Pressable>
           );
         })}
       </ScrollView>
@@ -46,39 +78,25 @@ export const HazardSelector: React.FC<HazardSelectorProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    paddingVertical: 8,
-    backgroundColor: '#0F172A',
+    paddingVertical: 9,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
   },
   scroll: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     gap: 8,
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#334155',
-  },
-  chipSelected: {
-    backgroundColor: '#DC2626',
-    borderColor: '#EF4444',
-  },
-  icon: {
-    marginRight: 6,
-    fontSize: 14,
+    minHeight: 36,
   },
   label: {
-    color: '#94A3B8',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  labelSelected: {
-    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

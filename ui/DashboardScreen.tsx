@@ -1,14 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  ScrollViewInstance,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../core/AuthContext';
 import { useSettings } from '../core/SettingsContext';
+import { isSupabaseConfigured } from '../core/supabaseClient';
+import { syncAllOfflineFirst } from '../core/syncService';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { SafeScreen } from './SafeScreen';
+import { HazardType } from './HazardSelector';
 import { Announcement, listAnnouncements } from '../memory/announcementRepository';
 import { HINIGARAN_EVACUATION_CENTERS } from '../memory/hinigaranEmergencyData';
 
 interface DashboardScreenProps {
-  onOpenChat: () => void;
+  onOpenChat: (opts?: {
+    initialHazard?: HazardType;
+    autoStartVoice?: boolean;
+    initialPrompt?: string;
+  }) => void;
   onOpenSettings: () => void;
   onLogout: () => void;
 }
@@ -19,162 +35,371 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onLogout,
 }) => {
   const { currentUser } = useAuth();
-  const { language } = useSettings();
+  const { language, theme } = useSettings();
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
 
-  useEffect(() => {
-    listAnnouncements()
-      .then(setAnnouncements)
-      .catch(() => setAnnouncements([]));
+  const loadLocalAdvisories = useCallback(async () => {
+    try {
+      const items = await listAnnouncements();
+      setAnnouncements(items);
+    } catch {
+      setAnnouncements([]);
+    }
   }, []);
 
+  useEffect(() => {
+    void loadLocalAdvisories();
+  }, [loadLocalAdvisories]);
+
+  const handleManualSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncAllOfflineFirst();
+      await loadLocalAdvisories();
+      if (!isSupabaseConfigured()) {
+        setSyncNote('Offline mode (Supabase not configured)');
+      } else if (res.online) {
+        setSyncNote(`Synced ${res.pulledAnnouncements} advisories`);
+      } else {
+        setSyncNote('No connection — showing cached data');
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const userBarangay = currentUser?.barangay || 'Barangay I (Pob.)';
   const userEvacCenter =
     HINIGARAN_EVACUATION_CENTERS.find(
-      (ec) => ec.barangay.toLowerCase() === (currentUser?.barangay || '').toLowerCase()
-    ) || HINIGARAN_EVACUATION_CENTERS[0];
+      (ec) => ec.barangay.toLowerCase() === userBarangay.toLowerCase()
+    ) || HINIGARAN_EVACUATION_CENTERS[3];
+
+  const firstName = (currentUser?.fullName || 'Resident').split(' ')[0];
+
+  const greetingText =
+    language === 'hil'
+      ? `Maayong adlaw, ${firstName}`
+      : language === 'tl'
+      ? `Magandang araw, ${firstName}`
+      : `Hi, ${firstName}!`;
+
+  const subGreeting =
+    language === 'hil'
+      ? 'Paano ako makabulig sa imo subong?'
+      : language === 'tl'
+      ? 'Paano ako makatutulong sa iyo ngayon?'
+      : 'How can BuliganAI keep you safe today?';
 
   return (
     <SafeScreen>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Top Header */}
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.greeting}>
-              {language === 'hil'
-                ? 'Maayong Adlaw,'
-                : language === 'tl'
-                ? 'Magandang Araw,'
-                : 'Welcome back,'}
-            </Text>
-            <Text style={styles.userName}>{currentUser?.fullName || 'Hinigaran Resident'}</Text>
-            <Text style={styles.userBarangay}>
-              📍 Brgy. {currentUser?.barangay || 'Poblacion 1'}
-              {currentUser?.purok ? ` • ${currentUser.purok}` : ''}
-            </Text>
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Greeting Header (Arobix + PulseAI style) */}
+        <View style={styles.topBar}>
+          <View style={styles.brandRow}>
+            <View style={[styles.brandBadge, { backgroundColor: theme.bentoVoiceBg }]}>
+              <Ionicons name="shield-checkmark" size={20} color={theme.bentoVoiceText} />
+            </View>
+            <View
+              style={[
+                styles.locationChip,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="location-outline" size={13} color={theme.accentPurple} />
+              <Text style={[styles.locationChipText, { color: theme.text }]} numberOfLines={1}>
+                Brgy. {userBarangay}
+              </Text>
+            </View>
           </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity
-              style={styles.settingsBtn}
+
+          <View style={styles.topActions}>
+            <Pressable
+              style={[
+                styles.iconCircle,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
               onPress={onOpenSettings}
+              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Open Settings"
             >
-              <Text style={styles.settingsText}>⚙️</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.logoutBtn} onPress={onLogout}>
-              <Text style={styles.logoutText}>Log Out</Text>
-            </TouchableOpacity>
+              <Ionicons name="settings-outline" size={20} color={theme.text} />
+            </Pressable>
+            <Pressable
+              style={[
+                styles.iconCircle,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+              onPress={onLogout}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Log Out"
+            >
+              <Ionicons name="log-out-outline" size={20} color={theme.danger} />
+            </Pressable>
           </View>
         </View>
 
-        {/* Sync Status Banner */}
-        <View
-          style={[
-            styles.syncBanner,
-            currentUser?.syncStatus === 'synced' ? styles.syncBannerOk : styles.syncBannerPending,
-          ]}
-        >
-          <Text style={styles.syncIcon}>{currentUser?.syncStatus === 'synced' ? '🟢' : '🟡'}</Text>
-          <View style={styles.syncTextBox}>
-            <Text style={styles.syncTitle}>
-              {currentUser?.syncStatus === 'synced'
-                ? 'Central Server Synchronized'
-                : 'Offline Profile Stored Locally'}
-            </Text>
-            <Text style={styles.syncDesc}>
-              {currentUser?.syncStatus === 'synced'
-                ? 'Registered with MDRRMO Hinigaran database.'
-                : 'Queued to sync automatically once internet is available.'}
-            </Text>
-          </View>
+        <View style={styles.greetingBlock}>
+          <Text style={[styles.greetingTitle, { color: theme.text }]}>{greetingText}</Text>
+          <Text style={[styles.greetingSub, { color: theme.textMuted }]}>{subGreeting}</Text>
         </View>
 
-        {/* Primary Action Button: Launch Offline AI Assistant */}
-        <TouchableOpacity
-          style={styles.aiButton}
-          onPress={onOpenChat}
-          accessibilityRole="button"
-          accessibilityLabel="Open BuliganAI Assistant"
-        >
-          <View style={styles.aiButtonHeader}>
-            <Text style={styles.aiIcon}>🤖</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.aiTitle}>Launch BuliganAI Assistant</Text>
-              <Text style={styles.aiSubtitle}>100% On-Device Qwen2.5 / Gemma 3n Inference</Text>
-            </View>
-          </View>
-          <Text style={styles.aiPrompt}>
-            {language === 'hil'
-              ? 'Pamangkot parte sa Bagyo, Baha, Linog, Sunog, First Aid, ukon Evacuation Centers sa imo barangay.'
-              : language === 'tl'
-              ? 'Magtanong tungkol sa Bagyo, Baha, Lindol, Sunog, First Aid, o Evacuation Centers sa iyong barangay.'
-              : 'Ask about Typhoons, Floods, Earthquakes, Fires, First Aid, or Evacuation Centers in your barangay.'}
-          </Text>
-        </TouchableOpacity>
-
-        {/* Municipal Announcements Section (Admin Posts Here) */}
-        <Text style={styles.sectionHeader}>📢 HINIGARAN ANNOUNCEMENTS & ADVISORIES</Text>
-        {announcements.map((ann) => (
-          <View
-            key={ann.id}
-            style={[
-              styles.annCard,
-              ann.severity === 'critical'
-                ? styles.annCritical
-                : ann.severity === 'warning'
-                ? styles.annWarning
-                : styles.annInfo,
+        {/* Quick Action Pill Row (Arobix style) */}
+        <View style={styles.quickPillRow}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.primaryPillCta,
+              { backgroundColor: theme.primary, opacity: pressed ? 0.88 : 1 },
             ]}
+            onPress={() => onOpenChat({ initialHazard: 'all' })}
+            accessibilityRole="button"
+            accessibilityLabel="Start new emergency chat"
           >
-            <Text style={styles.annTitle}>{ann.title}</Text>
-            <Text style={styles.annBody}>{ann.body}</Text>
-            <Text style={styles.annMeta}>
-              {ann.author} • {new Date(ann.created_at).toLocaleDateString()}
+            <Ionicons name="chatbubble-ellipses" size={17} color={theme.onPrimary} />
+            <Text style={[styles.primaryPillText, { color: theme.onPrimary }]}>
+              Start New Chat
             </Text>
-          </View>
-        ))}
+          </Pressable>
 
-        {/* Local Emergency Hotlines Component */}
-        <View style={styles.section}>
+          <Pressable
+            style={[
+              styles.syncIconPill,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+            onPress={handleManualSync}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Sync advisories with MDRRMO central database"
+          >
+            {syncing ? (
+              <ActivityIndicator size="small" color={theme.accentPurple} />
+            ) : (
+              <Ionicons
+                name={isSupabaseConfigured() ? 'sync-outline' : 'cloud-offline-outline'}
+                size={19}
+                color={theme.text}
+              />
+            )}
+          </Pressable>
+        </View>
+
+        {syncNote && (
+          <Text style={[styles.syncNoteText, { color: theme.textSubtle }]}>{syncNote}</Text>
+        )}
+
+        {/* Asymmetric Bento Hero Row (PulseAI style) */}
+        <View style={styles.heroBentoRow}>
+          {/* Left Tall Card: Speak to BuliganAI */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.voiceHeroCard,
+              { backgroundColor: theme.bentoVoiceBg, opacity: pressed ? 0.9 : 1 },
+            ]}
+            onPress={() => onOpenChat({ autoStartVoice: true })}
+            accessibilityRole="button"
+            accessibilityLabel="Talk to BuliganAI using offline voice"
+          >
+            <View style={styles.heroIconCircle}>
+              <Ionicons name="mic" size={24} color={theme.bentoVoiceText} />
+            </View>
+            <View>
+              <Text style={[styles.voiceHeroTitle, { color: theme.bentoVoiceText }]}>
+                Talk with BuliganAI
+              </Text>
+              <Text style={[styles.voiceHeroSub, { color: theme.bentoVoiceText }]}>
+                Hands-free offline voice chat
+              </Text>
+            </View>
+          </Pressable>
+
+          {/* Right Stacked Column */}
+          <View style={styles.heroRightCol}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.heroSmallCard,
+                { backgroundColor: theme.bentoChatBg, opacity: pressed ? 0.9 : 1 },
+              ]}
+              onPress={() => onOpenChat({ initialHazard: 'all' })}
+              accessibilityRole="button"
+              accessibilityLabel="Open emergency chat assistant"
+            >
+              <View style={styles.heroSmallIcon}>
+                <Ionicons name="sparkles" size={18} color={theme.bentoChatText} />
+              </View>
+              <Text style={[styles.heroSmallTitle, { color: theme.bentoChatText }]}>
+                First Aid & Guide
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.heroSmallCard,
+                { backgroundColor: theme.bentoSosBg, opacity: pressed ? 0.9 : 1 },
+              ]}
+              onPress={() => scrollRef.current?.scrollToEnd({ animated: true })}
+              accessibilityRole="button"
+              accessibilityLabel="Jump to SOS emergency speed dial"
+            >
+              <View style={[styles.heroSmallIcon, { backgroundColor: 'rgba(239,68,68,0.22)' }]}>
+                <Ionicons name="call" size={18} color="#FCA5A5" />
+              </View>
+              <Text style={[styles.heroSmallTitle, { color: theme.bentoSosText }]}>
+                SOS Hotlines
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 2x2 Pastel Bento Hazard Grid (Arobix style) */}
+        <Text style={[styles.sectionTitle, { color: theme.textSubtle }]}>
+          QUICK HAZARD GUIDES
+        </Text>
+        <View style={styles.bentoGridRow}>
+          <Pressable
+            style={[styles.bentoTile, { backgroundColor: theme.bentoTyphoonBg }]}
+            onPress={() => onOpenChat({ initialHazard: 'typhoon' })}
+            accessibilityRole="button"
+            accessibilityLabel="Typhoon and flood guide"
+          >
+            <View style={styles.tileIconBox}>
+              <Ionicons name="thunderstorm" size={20} color={theme.bentoTyphoonText} />
+            </View>
+            <Text style={[styles.tileTitle, { color: theme.bentoTyphoonText }]}>
+              Typhoon & Flood
+            </Text>
+            <Text style={[styles.tileDesc, { color: theme.bentoTyphoonText }]}>
+              Bagyo, storm surge & safe evacuation
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.bentoTile, { backgroundColor: theme.bentoQuakeBg }]}
+            onPress={() => onOpenChat({ initialHazard: 'earthquake' })}
+            accessibilityRole="button"
+            accessibilityLabel="Earthquake and landslide guide"
+          >
+            <View style={styles.tileIconBox}>
+              <Ionicons name="pulse" size={20} color={theme.bentoQuakeText} />
+            </View>
+            <Text style={[styles.tileTitle, { color: theme.bentoQuakeText }]}>
+              Quake & Landslide
+            </Text>
+            <Text style={[styles.tileDesc, { color: theme.bentoQuakeText }]}>
+              Drop, cover, hold & debris safety
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={[styles.bentoGridRow, { marginTop: 12 }]}>
+          <Pressable
+            style={[styles.bentoTile, { backgroundColor: theme.bentoFireBg }]}
+            onPress={() => onOpenChat({ initialHazard: 'fire' })}
+            accessibilityRole="button"
+            accessibilityLabel="Fire and burn first aid guide"
+          >
+            <View style={styles.tileIconBox}>
+              <Ionicons name="flame" size={20} color={theme.bentoFireText} />
+            </View>
+            <Text style={[styles.tileTitle, { color: theme.bentoFireText }]}>
+              Fire & First Aid
+            </Text>
+            <Text style={[styles.tileDesc, { color: theme.bentoFireText }]}>
+              Burns, smoke escape & bleeding
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.bentoTile, { backgroundColor: theme.bentoEvacBg }]}
+            onPress={() =>
+              onOpenChat({
+                initialHazard: 'all',
+                initialPrompt: `Where is the evacuation center in ${userBarangay}?`,
+              })
+            }
+            accessibilityRole="button"
+            accessibilityLabel="My barangay evacuation center"
+          >
+            <View style={styles.tileIconBox}>
+              <Ionicons name="home" size={20} color={theme.bentoEvacText} />
+            </View>
+            <Text style={[styles.tileTitle, { color: theme.bentoEvacText }]}>
+              My Evac Center
+            </Text>
+            <Text style={[styles.tileDesc, { color: theme.bentoEvacText }]} numberOfLines={2}>
+              {userEvacCenter.facilityName}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Official Advisories Pill List (PulseAI Recent style) */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={[styles.sectionTitle, { color: theme.textSubtle, marginTop: 0 }]}>
+            HINIGARAN ADVISORIES
+          </Text>
+          <Pressable onPress={handleManualSync} hitSlop={8}>
+            <Text style={[styles.sectionAction, { color: theme.accentPurple }]}>
+              {syncing ? 'Syncing...' : 'Refresh'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {announcements.slice(0, 4).map((ann) => {
+          const isCritical = ann.severity === 'critical';
+          const isWarning = ann.severity === 'warning';
+          const badgeBg = isCritical
+            ? theme.dangerBg
+            : isWarning
+            ? theme.warningBg
+            : theme.infoBg;
+          const badgeColor = isCritical
+            ? theme.danger
+            : isWarning
+            ? theme.warning
+            : theme.info;
+          const iconName: keyof typeof Ionicons.glyphMap = isCritical
+            ? 'alert-circle'
+            : isWarning
+            ? 'warning'
+            : 'information-circle';
+
+          return (
+            <View
+              key={ann.id}
+              style={[
+                styles.advisoryPill,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <View style={[styles.advisoryIconCircle, { backgroundColor: badgeBg }]}>
+                <Ionicons name={iconName} size={18} color={badgeColor} />
+              </View>
+              <View style={styles.advisoryBody}>
+                <Text style={[styles.advisoryTitle, { color: theme.text }]} numberOfLines={1}>
+                  {ann.title}
+                </Text>
+                <Text style={[styles.advisoryDesc, { color: theme.textMuted }]} numberOfLines={2}>
+                  {ann.body}
+                </Text>
+                <Text style={[styles.advisoryMeta, { color: theme.textSubtle }]}>
+                  {ann.author} • {new Date(ann.created_at).toLocaleDateString()}
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+
+        {/* 24/7 Speed Dial Hotlines */}
+        <View style={styles.dialSection}>
           <EmergencyQuickDial />
-        </View>
-
-        {/* Hinigaran Disaster Preparedness Tips */}
-        <Text style={styles.sectionHeader}>HINIGARAN DISASTER PREPAREDNESS GUIDE</Text>
-        <View style={styles.grid}>
-          <View style={styles.card}>
-            <Text style={styles.cardIcon}>🏫</Text>
-            <Text style={styles.cardTitle}>Your Evacuation Center</Text>
-            <Text style={styles.cardDesc}>
-              {userEvacCenter.facilityName} ({userEvacCenter.locationDetails})
-            </Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardIcon}>🎒</Text>
-            <Text style={styles.cardTitle}>72-Hour Go-Bag</Text>
-            <Text style={styles.cardDesc}>
-              3 days water, canned food, flashlight, whistle, meds, waterproof IDs.
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.grid, { marginTop: 10 }]}>
-          <View style={styles.card}>
-            <Text style={styles.cardIcon}>🌊</Text>
-            <Text style={styles.cardTitle}>Coastal Surge Alert</Text>
-            <Text style={styles.cardDesc}>
-              Gargato, Miranda, Bocana, Calapi & Tuguis: evacuate inland early during typhoons.
-            </Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardIcon}>💧</Text>
-            <Text style={styles.cardTitle}>Safe Water Offline</Text>
-            <Text style={styles.cardDesc}>
-              Boil drinking water 1–3 mins or use 2 drops unscented bleach per liter (wait 30m).
-            </Text>
-          </View>
         </View>
       </ScrollView>
     </SafeScreen>
@@ -183,189 +408,234 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    padding: 16,
-    paddingBottom: 28,
+    padding: 18,
+    paddingBottom: 30,
   },
-  header: {
+  topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     marginBottom: 16,
   },
-  greeting: {
-    color: '#94A3B8',
-    fontSize: 13,
-  },
-  userName: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  userBarangay: {
-    color: '#38BDF8',
-    fontSize: 13,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  settingsBtn: {
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  settingsText: {
-    fontSize: 14,
-  },
-  logoutBtn: {
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-    justifyContent: 'center',
-  },
-  logoutText: {
-    color: '#EF4444',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  syncBanner: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-  },
-  syncBannerOk: {
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderColor: '#10B981',
-  },
-  syncBannerPending: {
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
-    borderColor: '#F59E0B',
-  },
-  syncIcon: {
-    fontSize: 16,
-    marginRight: 10,
-  },
-  syncTextBox: {
+    gap: 10,
     flex: 1,
   },
-  syncTitle: {
-    color: '#F8FAFC',
+  brandBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  locationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: 180,
+  },
+  locationChipText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  syncDesc: {
-    color: '#94A3B8',
-    fontSize: 11,
-    marginTop: 2,
+  topActions: {
+    flexDirection: 'row',
+    gap: 8,
   },
-  aiButton: {
-    backgroundColor: '#1E293B',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#2563EB',
+  iconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  greetingBlock: {
     marginBottom: 16,
   },
-  aiButtonHeader: {
+  greetingTitle: {
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: -0.6,
+  },
+  greetingSub: {
+    fontSize: 14,
+    marginTop: 3,
+  },
+  quickPillRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  primaryPillCta: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: 999,
   },
-  aiIcon: {
-    fontSize: 28,
-    marginRight: 10,
-  },
-  aiTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
+  primaryPillText: {
+    fontSize: 14,
     fontWeight: '800',
   },
-  aiSubtitle: {
-    color: '#60A5FA',
+  syncIconPill: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  syncNoteText: {
     fontSize: 11,
     fontWeight: '600',
+    marginBottom: 10,
+    marginLeft: 4,
   },
-  aiPrompt: {
-    color: '#94A3B8',
+  heroBentoRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 6,
+    marginBottom: 20,
+  },
+  voiceHeroCard: {
+    flex: 1.05,
+    borderRadius: 24,
+    padding: 16,
+    minHeight: 168,
+    justifyContent: 'space-between',
+  },
+  heroIconCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(255,255,255,0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  voiceHeroTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  voiceHeroSub: {
     fontSize: 12,
-    lineHeight: 18,
+    opacity: 0.8,
+    marginTop: 3,
   },
-  section: {
-    marginBottom: 16,
+  heroRightCol: {
+    flex: 1,
+    gap: 12,
   },
-  sectionHeader: {
-    color: '#64748B',
+  heroSmallCard: {
+    flex: 1,
+    borderRadius: 22,
+    padding: 14,
+    justifyContent: 'space-between',
+    minHeight: 78,
+  },
+  heroSmallIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  heroSmallTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  sectionTitle: {
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     marginBottom: 10,
   },
-  annCard: {
-    backgroundColor: '#1E293B',
-    padding: 12,
-    borderRadius: 12,
-    borderLeftWidth: 4,
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 22,
     marginBottom: 10,
   },
-  annCritical: {
-    borderLeftColor: '#EF4444',
-  },
-  annWarning: {
-    borderLeftColor: '#F59E0B',
-  },
-  annInfo: {
-    borderLeftColor: '#38BDF8',
-  },
-  annTitle: {
-    color: '#F8FAFC',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  annBody: {
-    color: '#CBD5E1',
+  sectionAction: {
     fontSize: 12,
-    marginTop: 4,
-    lineHeight: 17,
+    fontWeight: '700',
   },
-  annMeta: {
-    color: '#64748B',
-    fontSize: 10,
-    marginTop: 6,
-  },
-  grid: {
+  bentoGridRow: {
     flexDirection: 'row',
     gap: 12,
   },
-  card: {
+  bentoTile: {
     flex: 1,
-    backgroundColor: '#1E293B',
-    padding: 12,
+    borderRadius: 22,
+    padding: 14,
+    minHeight: 118,
+    justifyContent: 'space-between',
+  },
+  tileIconBox: {
+    width: 36,
+    height: 36,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  cardIcon: {
-    fontSize: 20,
-    marginBottom: 6,
+  tileTitle: {
+    fontSize: 14,
+    fontWeight: '800',
   },
-  cardTitle: {
-    color: '#F8FAFC',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  cardDesc: {
-    color: '#94A3B8',
+  tileDesc: {
     fontSize: 11,
-    marginTop: 4,
-    lineHeight: 16,
+    opacity: 0.8,
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  advisoryPill: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 12,
+    marginBottom: 10,
+  },
+  advisoryIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  advisoryBody: {
+    flex: 1,
+  },
+  advisoryTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  advisoryDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  advisoryMeta: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 5,
+  },
+  dialSection: {
+    marginTop: 14,
   },
 });

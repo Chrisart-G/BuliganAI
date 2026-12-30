@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
+  Alert,
   Keyboard,
   Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { HazardSelector, HazardType } from './HazardSelector';
 import { EmergencyQuickDial } from './EmergencyQuickDial';
 import { StreamingMessageList, DisplayMessage } from './StreamingMessageList';
@@ -18,9 +20,10 @@ import { generateOfflineScenarioResponse } from '../engine/offlineResponder';
 import { evaluateSafetyGuardrails } from '../engine/aiSafetyGuard';
 import { llmEngine } from '../engine/llmEngine';
 import { HINIGARAN_SYSTEM_PROMPT, getLanguageDirective } from '../engine/promptTemplates';
+import { VoiceEngineMode, speakOfflineText, stopSpeaking, voiceEngine } from '../engine/voiceEngine';
 import { buildMultiFacetHinigaranContext } from '../memory/multiFacetRag';
 import {
-  findFirstInstalledModel,
+  findFirstActivatedInstalledModel,
   getActivatedModelIds,
   getModelLocalPath,
   isModelDownloaded,
@@ -43,10 +46,18 @@ import { logger } from '../core/logger';
 
 interface ChatScreenProps {
   onBack?: () => void;
+  initialHazard?: HazardType;
+  autoStartVoice?: boolean;
+  initialPrompt?: string;
 }
 
-export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
-  const { language } = useSettings();
+export const ChatScreen: React.FC<ChatScreenProps> = ({
+  onBack,
+  initialHazard = 'all',
+  autoStartVoice = false,
+  initialPrompt,
+}) => {
+  const { language, theme, autoSpeakVoice } = useSettings();
   const { currentUser } = useAuth();
   const defaultThreadId = `thread_${currentUser?.id || 'guest'}`;
 
@@ -54,24 +65,31 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
   const [activeThreadId, setActiveThreadId] = useState<string>(defaultThreadId);
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
 
-  const [selectedHazard, setSelectedHazard] = useState<HazardType>('all');
+  const [selectedHazard, setSelectedHazard] = useState<HazardType>(initialHazard);
   const [inputText, setInputText] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamingToken, setStreamingToken] = useState('');
   const [tokensPerSecond, setTokensPerSecond] = useState<number | null>(null);
-  const [activeModelName, setActiveModelName] = useState('Offline AI Brain');
+  const [activeModelName, setActiveModelName] = useState('Offline AI');
   const [modelModalVisible, setModelModalVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Offline Voice Chat State
+  const [isListening, setIsListening] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<VoiceEngineMode>('unavailable');
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const autoVoiceTriggeredRef = useRef(false);
+  const initialPromptTriggeredRef = useRef(false);
 
   const getWelcomeMessage = (): DisplayMessage => ({
     id: 'welcome',
     role: 'assistant',
     content:
       language === 'hil'
-        ? 'Maayong adlaw! Ako si BuliganAI, ang imo offline emergency assistant para sa Hinigaran. Pwede ka kapamangkot parte sa bagyo, baha, linog, sunog, landslide, emergency hotlines, ukon evacuation centers.'
+        ? 'Maayong adlaw! Ako si BuliganAI, ang imo offline emergency assistant para sa Hinigaran. Pwede ka mag-type ukon magpindot sang mic para magpamangkot parte sa bagyo, baha, linog, sunog, landslide, evacuation centers, ukon hotlines.'
         : language === 'tl'
-        ? 'Magandang araw! Ako si BuliganAI, ang iyong offline emergency assistant para sa Hinigaran, Negros Occidental. Maaari kang magtanong tungkol sa bagyo, baha, lindol, sunog, first aid, evacuation centers, o emergency hotlines.'
-        : 'Hello! I am BuliganAI, your offline emergency assistant for Hinigaran, Negros Occidental. Ask me about typhoons, floods, earthquakes, fires, first aid, evacuation centers, or emergency hotlines.',
+        ? 'Magandang araw! Ako si BuliganAI, ang iyong offline emergency assistant para sa Hinigaran, Negros Occidental. Maaari kang mag-type o pumindot ng mic para magtanong tungkol sa bagyo, baha, lindol, sunog, first aid, evacuation centers, o emergency hotlines.'
+        : 'Hello! I am BuliganAI, your offline emergency assistant for Hinigaran, Negros Occidental. Type a message or tap the microphone to ask about typhoons, floods, earthquakes, fires, first aid, evacuation centers, or emergency hotlines.',
     timestamp: Date.now(),
   });
 
@@ -112,12 +130,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     refreshThreadsAndMessages(activeThreadId);
   }, [activeThreadId, language]);
 
-  // Auto-load first activated/installed GGUF model on startup (Standalone APK)
+  // Fixed startup auto-load: ONLY loads an ACTIVATED & valid downloaded model
   useEffect(() => {
     const autoLoad = async () => {
       if (!llmEngine.isNativeAvailable() || llmEngine.getState().isModelLoaded) return;
       try {
-        const installed = await findFirstInstalledModel();
+        const installed = await findFirstActivatedInstalledModel();
         if (installed) {
           const ok = await llmEngine.loadModel(
             installed.localPath,
@@ -133,10 +151,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         logger.warn('Startup auto-load skipped (will route on demand):', err);
       }
     };
-    autoLoad();
+    void autoLoad();
   }, []);
 
-  // Exact Android/iOS keyboard height listener so keyboard NEVER covers input box
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -149,6 +166,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     return () => {
       showSub.remove();
       hideSub.remove();
+      void voiceEngine.release();
+      stopSpeaking();
     };
   }, []);
 
@@ -188,6 +207,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
   const handleStopGeneration = async () => {
     await llmEngine.stopGeneration();
+    stopSpeaking();
     if (streamingToken.trim()) {
       const partialMsg: DisplayMessage = {
         id: `assistant_${Date.now()}`,
@@ -196,14 +216,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         timestamp: Date.now(),
       };
       setMessages((prev) => [...prev, partialMsg]);
-      persistMessage(partialMsg);
+      void persistMessage(partialMsg);
     }
     setStreamingToken('');
     setIsGenerating(false);
   };
 
-  const handleSend = async () => {
-    const query = inputText.trim();
+  const submitQuery = async (rawQuery: string, fromVoice: boolean = false) => {
+    const query = rawQuery.trim();
     if (!query || isGenerating) return;
 
     const userMsg: DisplayMessage = {
@@ -214,13 +234,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    persistMessage(userMsg);
+    void persistMessage(userMsg);
     setInputText('');
+    setVoiceTranscript('');
     setStreamingToken('');
     setIsGenerating(true);
 
     try {
-      // Step 1: Always enforce AI Safety Guardrails first
       const safety = evaluateSafetyGuardrails(query, language, 'citizen');
       if (safety.decision !== 'allow') {
         const blockedMsg: DisplayMessage = {
@@ -230,11 +250,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
           timestamp: Date.now(),
         };
         setMessages((prev) => [...prev, blockedMsg]);
-        persistMessage(blockedMsg);
+        void persistMessage(blockedMsg);
+        if (fromVoice && autoSpeakVoice) speakOfflineText(blockedMsg.content, language);
         return;
       }
 
-      // Step 2: Smart Multi-Model Router — try activated GGUF models in best-fit order
       if (llmEngine.isNativeAvailable()) {
         const activatedIds = await getActivatedModelIds();
         const rankedModels = rankActivatedModelsForQuery(activatedIds, language, query);
@@ -243,7 +263,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 
         for (const candidate of rankedModels) {
           try {
-            const downloaded = await isModelDownloaded(candidate.filename);
+            const downloaded = await isModelDownloaded(candidate.filename, candidate.minBytes);
             if (!downloaded) continue;
 
             if (llmEngine.getState().activeModelId !== candidate.id) {
@@ -284,17 +304,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
                 timestamp: Date.now(),
               };
               setMessages((prev) => [...prev, aiMsg]);
-              persistMessage(aiMsg);
+              void persistMessage(aiMsg);
+              if (fromVoice && autoSpeakVoice) speakOfflineText(aiMsg.content, language);
               return;
             }
           } catch (llmErr) {
-            logger.warn(`Model ${candidate.name} failed, trying next activated model or offline RAG`, llmErr);
+            logger.warn(
+              `Model ${candidate.name} failed, trying next activated model or offline RAG`,
+              llmErr
+            );
             setStreamingToken('');
           }
         }
       }
 
-      // Step 3: Verified Offline RAG Fallback
       const result = await generateOfflineScenarioResponse(query, selectedHazard, language);
       const fallbackMsg: DisplayMessage = {
         id: `assistant_${Date.now()}`,
@@ -303,109 +326,260 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
         timestamp: Date.now(),
       };
       setMessages((prev) => [...prev, fallbackMsg]);
-      persistMessage(fallbackMsg);
+      void persistMessage(fallbackMsg);
+      if (fromVoice && autoSpeakVoice) speakOfflineText(fallbackMsg.content, language);
     } finally {
       setStreamingToken('');
       setIsGenerating(false);
     }
   };
 
+  const handleToggleMic = async () => {
+    if (isListening) {
+      const captured = await voiceEngine.stopListening({
+        onFinalResult: (finalText) => {
+          setIsListening(false);
+          setVoiceTranscript('');
+          if (finalText.trim()) {
+            void submitQuery(finalText, true);
+          }
+        },
+        onEnd: () => {
+          setIsListening(false);
+        },
+      });
+      setIsListening(false);
+      if (captured && captured.trim()) {
+        setVoiceTranscript('');
+        void submitQuery(captured, true);
+      }
+      return;
+    }
+
+    stopSpeaking();
+    setVoiceTranscript('');
+    setIsListening(true);
+
+    const mode = await voiceEngine.startListening(language, {
+      onModeChange: (m) => setVoiceMode(m),
+      onPartialResult: (partial) => {
+        setVoiceTranscript(partial);
+        setInputText(partial);
+      },
+      onFinalResult: (finalText) => {
+        setIsListening(false);
+        setVoiceTranscript('');
+        if (finalText.trim()) {
+          void submitQuery(finalText, true);
+        }
+      },
+      onError: (msg) => {
+        setIsListening(false);
+        setVoiceTranscript('');
+        Alert.alert('Voice Input', msg);
+      },
+      onEnd: () => {
+        setIsListening(false);
+      },
+    });
+
+    if (mode === 'unavailable') {
+      setIsListening(false);
+    }
+  };
+
+  // Optional auto-launch from Dashboard Bento cards
+  useEffect(() => {
+    if (autoStartVoice && !autoVoiceTriggeredRef.current) {
+      autoVoiceTriggeredRef.current = true;
+      const timer = setTimeout(() => void handleToggleMic(), 300);
+      return () => clearTimeout(timer);
+    }
+  }, [autoStartVoice]);
+
+  useEffect(() => {
+    if (initialPrompt && !initialPromptTriggeredRef.current) {
+      initialPromptTriggeredRef.current = true;
+      const timer = setTimeout(() => void submitQuery(initialPrompt, false), 250);
+      return () => clearTimeout(timer);
+    }
+  }, [initialPrompt]);
+
   return (
     <SafeScreen>
-      <View style={styles.container}>
-        {/* Top Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            {onBack ? (
-              <TouchableOpacity
-                style={styles.backButton}
-                onPress={onBack}
-                accessibilityRole="button"
-                accessibilityLabel="Back to Dashboard"
-              >
-                <Text style={styles.backButtonText}>←</Text>
-              </TouchableOpacity>
-            ) : null}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title} numberOfLines={1}>BuliganAI</Text>
-              <Text style={styles.subtitle} numberOfLines={1}>
-                Hinigaran • 100% Offline
-              </Text>
-            </View>
+      <View style={[styles.container, { backgroundColor: theme.bg }]}>
+        {/* Minimalist Modern Header */}
+        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          <Pressable
+            style={[
+              styles.circleBtn,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+            onPress={onBack}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Dashboard"
+          >
+            <Ionicons name="chevron-back" size={20} color={theme.text} />
+          </Pressable>
+
+          <View style={styles.headerCenter}>
+            <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+              BuliganAI
+            </Text>
+            <Text style={[styles.subtitle, { color: theme.textSubtle }]} numberOfLines={1}>
+              Hinigaran • {tokensPerSecond ? `${tokensPerSecond} tok/s` : '100% Offline'}
+            </Text>
           </View>
+
           <View style={styles.headerRight}>
-            <TouchableOpacity
-              style={styles.historyBtn}
+            <Pressable
+              style={[
+                styles.circleBtn,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
               onPress={() => setHistoryModalVisible(true)}
+              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Open chat history"
             >
-              <Text style={styles.historyBtnText}>💬</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.modelBadge}
+              <Ionicons name="chatbubbles-outline" size={18} color={theme.text} />
+            </Pressable>
+            <Pressable
+              style={[
+                styles.modelPill,
+                { backgroundColor: theme.bentoVoiceBg, borderColor: theme.border },
+              ]}
               onPress={() => setModelModalVisible(true)}
+              hitSlop={6}
               accessibilityRole="button"
-              accessibilityLabel="Open model configuration"
+              accessibilityLabel="Open model & voice manager"
             >
-              <Text style={styles.modelBadgeText} numberOfLines={1}>
-                {tokensPerSecond ? `${tokensPerSecond} tok/s` : activeModelName}
+              <Ionicons name="hardware-chip-outline" size={14} color={theme.bentoVoiceText} />
+              <Text
+                style={[styles.modelPillText, { color: theme.bentoVoiceText }]}
+                numberOfLines={1}
+              >
+                {activeModelName.split(' ')[0]}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         </View>
 
-        {/* Hazard Quick Selectors */}
         <HazardSelector selectedHazard={selectedHazard} onSelectHazard={setSelectedHazard} />
 
-        {/* Message Stream with Auto-Scroll & Scroll-to-Bottom Button */}
         <StreamingMessageList
           messages={messages}
           streamingToken={streamingToken}
           isGenerating={isGenerating}
         />
 
-        {/* Speed Dial Contacts (hidden while typing so keyboard never covers input) */}
-        {keyboardHeight === 0 && <EmergencyQuickDial />}
+        {/* Quick Dial hidden while keyboard is open */}
+        {keyboardHeight === 0 && (
+          <View style={styles.dialWrap}>
+            <EmergencyQuickDial />
+          </View>
+        )}
 
-        {/* Input Bar with explicit keyboard height lift + Stop Generation Button */}
-        <View style={[styles.inputContainer, keyboardHeight > 0 && { marginBottom: keyboardHeight }]}>
-          <TextInput
-            style={styles.input}
-            value={inputText}
-            onChangeText={setInputText}
-            placeholder={
-              language === 'hil'
-                ? 'Pamangkot parte sa emerhensya...'
-                : language === 'tl'
-                ? 'Magtanong tungkol sa emerhensya...'
-                : 'Ask about emergencies or Hinigaran...'
-            }
-            placeholderTextColor="#64748B"
-            returnKeyType="send"
-            onSubmitEditing={handleSend}
-            accessibilityLabel="Message input field"
-          />
-          {isGenerating ? (
-            <TouchableOpacity
-              style={styles.stopButton}
-              onPress={handleStopGeneration}
+        {/* Live Voice Recording Banner */}
+        {isListening && (
+          <View
+            style={[
+              styles.listeningBanner,
+              { backgroundColor: theme.dangerBg, borderColor: theme.danger },
+            ]}
+          >
+            <Ionicons name="radio" size={16} color={theme.danger} />
+            <Text style={[styles.listeningText, { color: theme.danger }]} numberOfLines={2}>
+              {voiceTranscript
+                ? `"${voiceTranscript}"`
+                : `Listening (${voiceMode === 'whisper' ? 'Offline Whisper' : 'Device STT'})... Tap mic to send`}
+            </Text>
+          </View>
+        )}
+
+        {/* Modern Pill Composer (Arobix + PulseAI style) */}
+        <View
+          style={[
+            styles.composerOuter,
+            { backgroundColor: theme.bg },
+            keyboardHeight > 0 && { marginBottom: keyboardHeight },
+          ]}
+        >
+          <View
+            style={[
+              styles.composerPill,
+              { backgroundColor: theme.inputBg, borderColor: theme.border },
+            ]}
+          >
+            <TextInput
+              style={[styles.input, { color: theme.text }]}
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder={
+                language === 'hil'
+                  ? 'Pamangkot ukon pindot mic...'
+                  : language === 'tl'
+                  ? 'Magtanong o pindutin ang mic...'
+                  : 'Ask anything or tap mic...'
+              }
+              placeholderTextColor={theme.textSubtle}
+              returnKeyType="send"
+              onSubmitEditing={() => void submitQuery(inputText, false)}
+              accessibilityLabel="Message input field"
+            />
+
+            <Pressable
+              style={[
+                styles.micButton,
+                {
+                  backgroundColor: isListening ? theme.danger : theme.bentoVoiceBg,
+                },
+              ]}
+              onPress={() => void handleToggleMic()}
+              hitSlop={6}
               accessibilityRole="button"
-              accessibilityLabel="Stop AI generation"
+              accessibilityLabel={isListening ? 'Stop voice recording and send' : 'Start voice input'}
             >
-              <Text style={styles.sendButtonText}>⏹ Stop</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
-              disabled={!inputText.trim()}
-              onPress={handleSend}
-              accessibilityRole="button"
-              accessibilityLabel="Send message"
-            >
-              <Text style={styles.sendButtonText}>Send</Text>
-            </TouchableOpacity>
-          )}
+              <Ionicons
+                name={isListening ? 'stop' : 'mic'}
+                size={19}
+                color={isListening ? '#FFFFFF' : theme.bentoVoiceText}
+              />
+            </Pressable>
+
+            {isGenerating ? (
+              <Pressable
+                style={[styles.sendCircle, { backgroundColor: theme.danger }]}
+                onPress={handleStopGeneration}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Stop AI generation"
+              >
+                <Ionicons name="stop" size={18} color="#FFFFFF" />
+              </Pressable>
+            ) : (
+              <Pressable
+                style={[
+                  styles.sendCircle,
+                  {
+                    backgroundColor: inputText.trim() ? theme.primary : theme.surfaceMuted,
+                  },
+                ]}
+                disabled={!inputText.trim()}
+                onPress={() => void submitQuery(inputText, false)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+              >
+                <Ionicons
+                  name="paper-plane"
+                  size={17}
+                  color={inputText.trim() ? theme.onPrimary : theme.textSubtle}
+                />
+              </Pressable>
+            )}
+          </View>
         </View>
 
         <ModelManagerModal
@@ -413,7 +587,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
           activeModel={activeModelName}
           onModelLoaded={(name) => setActiveModelName(name)}
           onModelUnloaded={() => {
-            setActiveModelName('Offline AI Brain');
+            setActiveModelName('Offline AI');
             setTokensPerSecond(null);
           }}
           onClose={() => setModelModalVisible(false)}
@@ -435,123 +609,112 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onBack }) => {
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0F172A',
-  },
+  container: { flex: 1 },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
-    gap: 8,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 10,
+  },
+  circleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerCenter: {
     flex: 1,
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  subtitle: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#1E293B',
-    borderWidth: 1,
-    borderColor: '#334155',
-    justifyContent: 'center',
+  modelPill: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: 96,
   },
-  backButtonText: {
-    color: '#F8FAFC',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  title: {
-    color: '#F8FAFC',
-    fontSize: 18,
+  modelPillText: {
+    fontSize: 11,
     fontWeight: '800',
   },
-  subtitle: {
-    color: '#38BDF8',
-    fontSize: 11,
-    fontWeight: '500',
+  dialWrap: {
+    paddingHorizontal: 12,
+    paddingBottom: 4,
   },
-  historyBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#1E293B',
-    borderWidth: 1,
-    borderColor: '#334155',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  historyBtnText: {
-    fontSize: 15,
-  },
-  modelBadge: {
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    maxWidth: 120,
-  },
-  modelBadgeText: {
-    color: '#A5B4FC',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  inputContainer: {
+  listeningBanner: {
     flexDirection: 'row',
-    padding: 12,
-    backgroundColor: '#0F172A',
-    borderTopWidth: 1,
-    borderTopColor: '#1E293B',
+    alignItems: 'center',
     gap: 8,
+    marginHorizontal: 14,
+    marginBottom: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  listeningText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  composerOuter: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  composerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+    gap: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   input: {
     flex: 1,
-    backgroundColor: '#1E293B',
-    color: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
     fontSize: 14,
-    borderWidth: 1,
-    borderColor: '#334155',
+    paddingVertical: 8,
   },
-  sendButton: {
-    backgroundColor: '#2563EB',
-    paddingHorizontal: 18,
+  micButton: {
+    width: 40,
+    height: 40,
     borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  stopButton: {
-    backgroundColor: '#DC2626',
-    paddingHorizontal: 16,
+  sendCircle: {
+    width: 40,
+    height: 40,
     borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  sendButtonDisabled: {
-    backgroundColor: '#334155',
-    opacity: 0.6,
-  },
-  sendButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
   },
 });

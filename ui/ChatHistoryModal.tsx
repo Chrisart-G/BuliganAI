@@ -3,13 +3,15 @@ import {
   View,
   Text,
   Modal,
-  TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
   Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatThread } from '../memory/sessionRepository';
+import { useSettings } from '../core/SettingsContext';
 
 interface ChatHistoryModalProps {
   visible: boolean;
@@ -32,6 +34,7 @@ export const ChatHistoryModal: React.FC<ChatHistoryModalProps> = ({
   onClearCurrentChat,
   onClose,
 }) => {
+  const { theme } = useSettings();
   const insets = useSafeAreaInsets();
 
   const confirmDelete = (thread: ChatThread) => {
@@ -49,55 +52,103 @@ export const ChatHistoryModal: React.FC<ChatHistoryModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: theme.overlayBg }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 16) + 12,
+            },
+          ]}
+        >
+          <View style={styles.handle} />
           <View style={styles.header}>
-            <Text style={styles.title}>💬 Chat Sessions</Text>
-            <TouchableOpacity style={styles.newChatBtn} onPress={onCreateNewChat}>
-              <Text style={styles.newChatText}>+ New Chat</Text>
-            </TouchableOpacity>
+            <Text style={[styles.title, { color: theme.text }]}>Chat Sessions</Text>
+            <Pressable
+              style={[styles.newChatBtn, { backgroundColor: theme.primary }]}
+              onPress={onCreateNewChat}
+              accessibilityRole="button"
+              accessibilityLabel="Start new chat session"
+            >
+              <Ionicons name="add" size={16} color={theme.onPrimary} />
+              <Text style={[styles.newChatText, { color: theme.onPrimary }]}>New Chat</Text>
+            </Pressable>
           </View>
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
             {threads.map((t) => {
               const isActive = t.id === activeThreadId;
               return (
-                <View key={t.id} style={[styles.row, isActive && styles.rowActive]}>
-                  <TouchableOpacity
+                <View
+                  key={t.id}
+                  style={[
+                    styles.row,
+                    {
+                      backgroundColor: isActive ? theme.bentoVoiceBg : theme.bg,
+                      borderColor: isActive ? theme.accentPurple : theme.border,
+                    },
+                  ]}
+                >
+                  <Pressable
                     style={styles.rowMain}
                     onPress={() => {
                       onSelectThread(t.id);
                       onClose();
                     }}
                   >
-                    <Text style={styles.rowTitle} numberOfLines={1}>
-                      {isActive ? '🟢 ' : '💬 '}
-                      {t.title}
-                    </Text>
-                    <Text style={styles.rowDate}>
+                    <View style={styles.rowTitleWrap}>
+                      <Ionicons
+                        name={isActive ? 'chatbubble-ellipses' : 'chatbubble-outline'}
+                        size={16}
+                        color={isActive ? theme.bentoVoiceText : theme.textSubtle}
+                      />
+                      <Text
+                        style={[
+                          styles.rowTitle,
+                          { color: isActive ? theme.bentoVoiceText : theme.text },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {t.title}
+                      </Text>
+                    </View>
+                    <Text style={[styles.rowDate, { color: theme.textSubtle }]}>
                       {new Date(t.updated_at).toLocaleString()}
                     </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
+                  </Pressable>
+                  <Pressable
                     style={styles.delBtn}
+                    hitSlop={8}
                     onPress={() => confirmDelete(t)}
+                    accessibilityRole="button"
                     accessibilityLabel={`Delete chat ${t.title}`}
                   >
-                    <Text style={styles.delText}>🗑️</Text>
-                  </TouchableOpacity>
+                    <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                  </Pressable>
                 </View>
               );
             })}
           </ScrollView>
 
           <View style={styles.footerRow}>
-            <TouchableOpacity style={styles.clearBtn} onPress={confirmClear}>
-              <Text style={styles.clearText}>Clear Current Chat</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeText}>Close</Text>
-            </TouchableOpacity>
+            <Pressable
+              style={[
+                styles.clearBtn,
+                { backgroundColor: theme.dangerBg, borderColor: theme.danger },
+              ]}
+              onPress={confirmClear}
+            >
+              <Text style={[styles.clearText, { color: theme.danger }]}>Clear Current</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.closeBtn, { backgroundColor: theme.surfaceMuted }]}
+              onPress={onClose}
+            >
+              <Text style={[styles.closeText, { color: theme.text }]}>Close</Text>
+            </Pressable>
           </View>
         </View>
       </View>
@@ -108,17 +159,22 @@ export const ChatHistoryModal: React.FC<ChatHistoryModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: '#0F172A',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     padding: 20,
     maxHeight: '80%',
     borderWidth: 1,
-    borderColor: '#334155',
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CBD5E1',
+    alignSelf: 'center',
+    marginBottom: 14,
   },
   header: {
     flexDirection: 'row',
@@ -127,18 +183,18 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '800',
   },
   newChatBtn: {
-    backgroundColor: '#2563EB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingVertical: 9,
+    borderRadius: 999,
   },
   newChatText: {
-    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13,
   },
@@ -148,64 +204,55 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E293B',
-    borderRadius: 10,
+    borderRadius: 16,
     padding: 12,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: '#334155',
-  },
-  rowActive: {
-    borderColor: '#38BDF8',
-    backgroundColor: '#172554',
   },
   rowMain: {
     flex: 1,
   },
+  rowTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   rowTitle: {
-    color: '#F8FAFC',
     fontSize: 14,
     fontWeight: '700',
+    flex: 1,
   },
   rowDate: {
-    color: '#94A3B8',
     fontSize: 11,
-    marginTop: 2,
+    marginTop: 3,
+    marginLeft: 24,
   },
   delBtn: {
     padding: 8,
   },
-  delText: {
-    fontSize: 16,
-  },
   footerRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 12,
+    marginTop: 14,
   },
   clearBtn: {
     flex: 1,
-    backgroundColor: '#450A0A',
     borderWidth: 1,
-    borderColor: '#DC2626',
-    paddingVertical: 12,
-    borderRadius: 8,
+    paddingVertical: 13,
+    borderRadius: 999,
     alignItems: 'center',
   },
   clearText: {
-    color: '#FCA5A5',
     fontWeight: '700',
     fontSize: 13,
   },
   closeBtn: {
     flex: 1,
-    backgroundColor: '#334155',
-    paddingVertical: 12,
-    borderRadius: 8,
+    paddingVertical: 13,
+    borderRadius: 999,
     alignItems: 'center',
   },
   closeText: {
-    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13,
   },
