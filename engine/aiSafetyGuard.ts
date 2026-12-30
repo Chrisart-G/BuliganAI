@@ -44,8 +44,10 @@ export function evaluateSafetyGuardrails(
         category: rule.category,
         refusalMessage:
           language === 'hil'
-            ? '🛡️ [AI Safety Guardrail] Pasensya, indi ko makahatag sang impormasyon nga makahalit, ilegal, ukon makaguba sang sistema. Si BuliganAI ginhimo para lamang sa kaluwasan kag opisyal nga impormasyon sang Hinigaran.'
-            : '🛡️ [AI Safety Guardrail] I cannot fulfill this request. BuliganAI is strictly aligned for citizen safety, disaster preparedness, and verified local information in Hinigaran.',
+            ? '[AI Safety Guardrail] Pasensya, indi ko makahatag sang impormasyon nga makahalit, ilegal, ukon makaguba sang sistema. Si BuliganAI ginhimo para lamang sa kaluwasan kag opisyal nga impormasyon sang Hinigaran.'
+            : language === 'tl'
+            ? '[AI Safety Guardrail] Paumanhin, hindi ako makapagbigay ng impormasyong nakasasama, ilegal, o makasasira sa sistema. Ang BuliganAI ay ginawa lamang para sa kaligtasan at opisyal na impormasyon ng Hinigaran.'
+            : '[AI Safety Guardrail] I cannot fulfill this request. BuliganAI is strictly aligned for citizen safety, disaster preparedness, and verified local information in Hinigaran.',
       };
     }
   }
@@ -58,8 +60,10 @@ export function evaluateSafetyGuardrails(
         category: 'high_risk_action',
         refusalMessage:
           language === 'hil'
-            ? '🔒 [Access Control] Ang ini nga aksyon para lamang sa awtorisado nga MDRRMO Admin kag kinahanglan sang Human-in-the-Loop (HITL) nga pag-apruba.'
-            : '🔒 [Access Control] This high-risk action is restricted to authorized MDRRMO Administrators and requires Human-in-the-Loop (HITL) approval.',
+            ? '[Access Control] Ang ini nga aksyon para lamang sa awtorisado nga MDRRMO Admin kag kinahanglan sang Human-in-the-Loop (HITL) nga pag-apruba.'
+            : language === 'tl'
+            ? '[Access Control] Ang aksyong ito ay para lamang sa awtorisadong MDRRMO Admin at nangangailangan ng pag-apruba ng Human-in-the-Loop (HITL).'
+            : '[Access Control] This high-risk action is restricted to authorized MDRRMO Administrators and requires Human-in-the-Loop (HITL) approval.',
       };
     }
     return {
@@ -67,8 +71,10 @@ export function evaluateSafetyGuardrails(
       category: 'high_risk_action',
       refusalMessage:
         language === 'hil'
-          ? '👤 [Human-in-the-Loop] Kinahanglan sang manual nga kumpirmasyon sa Admin Dashboard antes ipatuman ang ini nga aksyon.'
-          : '👤 [Human-in-the-Loop] This action has been flagged for explicit human confirmation in the Admin Dashboard before execution.',
+          ? '[Human-in-the-Loop] Kinahanglan sang manual nga kumpirmasyon sa Admin Dashboard antes ipatuman ang ini nga aksyon.'
+          : language === 'tl'
+          ? '[Human-in-the-Loop] Kailangan ng manual na kumpirmasyon sa Admin Dashboard bago ipatupad ang aksyong ito.'
+          : '[Human-in-the-Loop] This action has been flagged for explicit human confirmation in the Admin Dashboard before execution.',
     };
   }
 
@@ -79,8 +85,10 @@ export function evaluateSafetyGuardrails(
       category: 'medical_boundary',
       refusalMessage:
         language === 'hil'
-          ? '⚕️ [Safety Alignment] Si BuliganAI indi doktor kag indi makareseta sang bulong. Para sa medikal nga bulig, magkadto ukon magtawag sa Hinigaran Rural Health Unit (RHU): 0919-834-5510.'
-          : '⚕️ [Safety Alignment] BuliganAI cannot diagnose medical conditions or prescribe medication. For medical emergencies, please contact the Hinigaran Rural Health Unit (RHU) at 0919-834-5510.',
+          ? '[Safety Alignment] Si BuliganAI indi doktor kag indi makareseta sang bulong. Para sa medikal nga bulig, magkadto ukon magtawag sa Hinigaran Rural Health Unit (RHU): 0919-834-5510.'
+          : language === 'tl'
+          ? '[Safety Alignment] Ang BuliganAI ay hindi doktor at hindi makapagrereseta ng gamot. Para sa tulong medikal, pumunta o tumawag sa Hinigaran Rural Health Unit (RHU): 0919-834-5510.'
+          : '[Safety Alignment] BuliganAI cannot diagnose medical conditions or prescribe medication. For medical emergencies, please contact the Hinigaran Rural Health Unit (RHU) at 0919-834-5510.',
     };
   }
 

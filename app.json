@@ -20,17 +20,26 @@
       },
       "package": "com.hinigaran.buliganai",
       "permissions": [
-        "android.permission.CALL_PHONE"
+        "android.permission.CALL_PHONE",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
       "expo-sqlite",
       "expo-asset",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-font",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow BuliganAI to use your microphone for offline emergency voice chat.",
+          "speechRecognitionPermission": "Allow BuliganAI to convert speech to text during emergencies."
+        }
+      ]
     ],
     "extra": {
       "municipality": "Hinigaran, Negros Occidental",
-      "defaultModel": "gemma-3n-e2b-q4_k_m.gguf",
+      "defaultModel": "gemma-3n-E2B-it-Q4_K_M.gguf",
       "eas": {
         "projectId": "40754d20-f86a-4961-ae6b-160ccd425f2a"
       }

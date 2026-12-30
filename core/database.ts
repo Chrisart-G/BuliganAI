@@ -59,19 +59,36 @@ export async function initializeDatabase(db: SQLite.SQLiteDatabase): Promise<voi
       content='emergency_knowledge',
       content_rowid='rowid'
     );
+
+    CREATE TABLE IF NOT EXISTS schema_meta (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL
+    );
   `);
 
   await seedEmergencyKnowledge(db);
 }
 
+const CURRENT_SEED_VERSION = '2';
+
 async function seedEmergencyKnowledge(db: SQLite.SQLiteDatabase): Promise<void> {
+  const versionRow = await db.getFirstAsync<{ value: string }>(
+    "SELECT value FROM schema_meta WHERE key = 'seed_version';"
+  );
   const countResult = await db.getFirstAsync<{ count: number }>(
     'SELECT COUNT(*) as count FROM emergency_knowledge;'
   );
 
-  if (countResult && countResult.count > 0) {
+  if (
+    versionRow?.value === CURRENT_SEED_VERSION &&
+    countResult &&
+    countResult.count > 0
+  ) {
     return;
   }
+
+  // Clear stale seed data when upgrading seed version (e.g. to 24 official barangays)
+  await db.execAsync('DELETE FROM emergency_knowledge;');
 
   const now = Date.now();
 
@@ -116,4 +133,9 @@ async function seedEmergencyKnowledge(db: SQLite.SQLiteDatabase): Promise<void> 
   await db.execAsync(`
     INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild');
   `);
+
+  await db.runAsync(
+    "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('seed_version', ?);",
+    [CURRENT_SEED_VERSION]
+  );
 }

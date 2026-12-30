@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { ModelArchitecture } from '../engine/types';
 import { AppLanguage } from '../engine/aiSafetyGuard';
+import { validateModelFilename } from './modelIntegrity';
 import { logger } from './logger';
 
 export interface CuratedGGUFModel {
@@ -9,6 +10,7 @@ export interface CuratedGGUFModel {
   filename: string;
   architecture: ModelArchitecture;
   sizeLabel: string;
+  minBytes: number;
   recommendedRam: string;
   description: string;
   downloadUrl: string;
@@ -17,6 +19,28 @@ export interface CuratedGGUFModel {
   priorityByLanguage: Record<AppLanguage, number>;
 }
 
+export interface WhisperVoiceModel {
+  id: string;
+  name: string;
+  filename: string;
+  sizeLabel: string;
+  minBytes: number;
+  description: string;
+  downloadUrl: string;
+}
+
+export const WHISPER_VOICE_MODEL: WhisperVoiceModel = {
+  id: 'whisper-tiny-q5_1',
+  name: 'Whisper Tiny Multilingual (Offline Voice)',
+  filename: 'ggml-tiny-q5_1.bin',
+  sizeLabel: '~32 MB',
+  minBytes: 20_000_000,
+  description:
+    'Compact on-device Speech-to-Text model for ANY Android phone — works 100% offline during blackouts with zero Google Services dependency.',
+  downloadUrl:
+    'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin',
+};
+
 export const CURATED_MODELS: CuratedGGUFModel[] = [
   {
     id: 'sailor2-1b-q4',
@@ -24,6 +48,7 @@ export const CURATED_MODELS: CuratedGGUFModel[] = [
     filename: 'Sailor2-1B-Chat-Q4_K_M.gguf',
     architecture: 'chatml',
     sizeLabel: '~740 MB',
+    minBytes: 600_000_000,
     recommendedRam: '4 GB+ RAM',
     badge: 'Best for PH / Hiligaynon',
     description:
@@ -39,6 +64,7 @@ export const CURATED_MODELS: CuratedGGUFModel[] = [
     filename: 'qwen2.5-1.5b-instruct-q4_k_m.gguf',
     architecture: 'chatml',
     sizeLabel: '~986 MB',
+    minBytes: 850_000_000,
     recommendedRam: '4 GB+ RAM',
     badge: 'Recommended',
     description:
@@ -54,6 +80,7 @@ export const CURATED_MODELS: CuratedGGUFModel[] = [
     filename: 'gemma-3-1b-it-Q4_K_M.gguf',
     architecture: 'gemma',
     sizeLabel: '~806 MB',
+    minBytes: 700_000_000,
     recommendedRam: '4 GB+ RAM',
     badge: 'Fast Gemma',
     description:
@@ -69,6 +96,7 @@ export const CURATED_MODELS: CuratedGGUFModel[] = [
     filename: 'Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     architecture: 'llama3',
     sizeLabel: '~808 MB',
+    minBytes: 700_000_000,
     recommendedRam: '4 GB+ RAM',
     description:
       'Meta Llama 3.2 1B edge model. Very responsive token speed for concise English & Taglish emergency Q&A.',
@@ -83,6 +111,7 @@ export const CURATED_MODELS: CuratedGGUFModel[] = [
     filename: 'gemma-3n-E2B-it-Q4_K_M.gguf',
     architecture: 'gemma',
     sizeLabel: '~3.0 GB',
+    minBytes: 2_500_000_000,
     recommendedRam: '8 GB+ RAM',
     badge: 'High RAM',
     description:
@@ -111,17 +140,70 @@ export function getModelLocalPath(filename: string): string {
   return `${MODELS_DIR}${filename}`;
 }
 
+export function getWhisperModelPath(): string {
+  return getModelLocalPath(WHISPER_VOICE_MODEL.filename);
+}
+
 export function getModelById(id: string): CuratedGGUFModel | undefined {
   return CURATED_MODELS.find((m) => m.id === id);
 }
 
-export async function isModelDownloaded(filename: string): Promise<boolean> {
+export async function isModelDownloaded(
+  filename: string,
+  minBytes?: number
+): Promise<boolean> {
+  if (!validateModelFilename(filename)) {
+    return false;
+  }
+  const knownModel = CURATED_MODELS.find((m) => m.filename === filename);
+  const threshold = minBytes ?? knownModel?.minBytes ?? 50_000_000;
   try {
     const info = await FileSystem.getInfoAsync(getModelLocalPath(filename));
-    return info.exists && (info.size ?? 0) > 10_000_000; // Must be >10MB to be valid GGUF
+    return info.exists && (info.size ?? 0) >= threshold;
   } catch {
     return false;
   }
+}
+
+export async function isWhisperModelDownloaded(): Promise<boolean> {
+  try {
+    const info = await FileSystem.getInfoAsync(getWhisperModelPath());
+    return info.exists && (info.size ?? 0) >= WHISPER_VOICE_MODEL.minBytes;
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadWhisperModel(
+  onProgress: (percent: number, writtenBytes: number, totalBytes: number) => void
+): Promise<string> {
+  await ensureModelsDirectory();
+  const targetPath = getWhisperModelPath();
+
+  logger.info(`Starting Whisper voice model download -> ${targetPath}`);
+
+  const downloadResumable = FileSystem.createDownloadResumable(
+    WHISPER_VOICE_MODEL.downloadUrl,
+    targetPath,
+    {},
+    (progress) => {
+      const total = progress.totalBytesExpectedToWrite || 1;
+      const written = progress.totalBytesWritten;
+      const percent = Math.min(100, Math.max(0, Math.round((written / total) * 100)));
+      onProgress(percent, written, total);
+    }
+  );
+
+  const result = await downloadResumable.downloadAsync();
+  if (!result || !result.uri) {
+    throw new Error('Whisper voice model download failed or was cancelled.');
+  }
+
+  return result.uri;
+}
+
+export async function deleteWhisperModel(): Promise<void> {
+  await deleteModelGGUF(WHISPER_VOICE_MODEL.filename);
 }
 
 export async function getActivatedModelIds(): Promise<string[]> {
@@ -160,9 +242,6 @@ export async function toggleActivatedModelId(modelId: string): Promise<string[]>
 
 /**
  * Smart Router: Ranks activated models for the current language & query.
- * - If 1 model is activated, returns [thatModel].
- * - If multiple models are activated, returns them ordered best-first so the caller
- *   uses the most suitable model and automatically falls back to the next if needed.
  */
 export function rankActivatedModelsForQuery(
   activatedIds: string[],
@@ -189,23 +268,32 @@ export function rankActivatedModelsForQuery(
   });
 }
 
-export async function findFirstInstalledModel(): Promise<{
+/**
+ * Returns only the first ACTIVATED & valid downloaded model so startup RAM loading
+ * never loads an unactivated model that handleSend() ignores.
+ */
+export async function findFirstActivatedInstalledModel(): Promise<{
   model: CuratedGGUFModel;
   localPath: string;
 } | null> {
   const activated = await getActivatedModelIds();
   for (const id of activated) {
     const model = getModelById(id);
-    if (model && (await isModelDownloaded(model.filename))) {
-      return { model, localPath: getModelLocalPath(model.filename) };
-    }
-  }
-  for (const model of CURATED_MODELS) {
-    if (await isModelDownloaded(model.filename)) {
+    if (model && (await isModelDownloaded(model.filename, model.minBytes))) {
       return { model, localPath: getModelLocalPath(model.filename) };
     }
   }
   return null;
+}
+
+/**
+ * @deprecated Use findFirstActivatedInstalledModel() to stay aligned with Smart Router.
+ */
+export async function findFirstInstalledModel(): Promise<{
+  model: CuratedGGUFModel;
+  localPath: string;
+} | null> {
+  return findFirstActivatedInstalledModel();
 }
 
 export async function downloadModelGGUF(

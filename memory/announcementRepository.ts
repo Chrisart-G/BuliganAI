@@ -30,7 +30,7 @@ export async function initAnnouncementsTable(): Promise<void> {
       [
         'ann_seed_1',
         'MDRRMO Hinigaran Preparedness Advisory',
-        'All coastal barangays (Gargato, Miranda, Bocana, Calapi, Tuguis) are reminded to keep 72-hour Go-Bags ready and monitor local advisories during monsoon rains.',
+        'All coastal barangays (Gargato, Miranda, Calapi, Tuguis) are reminded to keep 72-hour Go-Bags ready and monitor local advisories during monsoon rains.',
         'warning',
         'MDRRMO Hinigaran',
         now,
@@ -41,7 +41,7 @@ export async function initAnnouncementsTable(): Promise<void> {
       [
         'ann_seed_2',
         'BuliganAI Offline Mode Verified',
-        'Emergency hotlines, all 20 barangay evacuation centers, and survival guides are cached locally on this device for zero-signal access.',
+        'Emergency hotlines, all 24 official barangay evacuation centers, and survival guides are cached locally on this device for zero-signal access.',
         'info',
         'Municipality of Hinigaran',
         now - 3600000,
@@ -73,4 +73,17 @@ export async function addAnnouncement(
     [id, title, body, severity, author, now]
   );
   return { id, title, body, severity, author, created_at: now };
+}
+
+export async function upsertAnnouncements(items: Announcement[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDatabase();
+  await initAnnouncementsTable();
+  for (const item of items) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO announcements (id, title, body, severity, author, created_at)
+       VALUES (?, ?, ?, ?, ?, ?);`,
+      [item.id, item.title, item.body, item.severity, item.author, item.created_at]
+    );
+  }
 }

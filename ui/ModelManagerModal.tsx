@@ -3,19 +3,25 @@ import {
   View,
   Text,
   Modal,
-  TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { llmEngine } from '../engine/llmEngine';
+import { isWhisperNativeAvailable, triggerOfflineSpeechPackDownload } from '../engine/voiceEngine';
 import {
   CURATED_MODELS,
   RECOMMENDED_BUNDLE_IDS,
+  WHISPER_VOICE_MODEL,
   CuratedGGUFModel,
   isModelDownloaded,
+  isWhisperModelDownloaded,
+  downloadWhisperModel,
+  deleteWhisperModel,
   downloadModelGGUF,
   deleteModelGGUF,
   getModelLocalPath,
@@ -24,6 +30,7 @@ import {
   toggleActivatedModelId,
 } from '../core/modelManager';
 import { formatBytes } from '../core/deviceStats';
+import { useSettings } from '../core/SettingsContext';
 
 interface ModelManagerModalProps {
   visible: boolean;
@@ -43,7 +50,10 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   onClose,
 }) => {
   const insets = useSafeAreaInsets();
+  const { theme, language } = useSettings();
   const isNativeAvailable = llmEngine.isNativeAvailable();
+  const isWhisperNative = isWhisperNativeAvailable();
+
   const [downloadedMap, setDownloadedMap] = useState<Record<string, boolean>>({});
   const [activatedIds, setActivatedIds] = useState<string[]>([]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -52,30 +62,82 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   const [downloadBytesLabel, setDownloadBytesLabel] = useState('');
   const [activatingModelId, setActivatingModelId] = useState<string | null>(null);
 
+  // Whisper Offline Voice Pack State
+  const [whisperReady, setWhisperReady] = useState(false);
+  const [whisperDownloading, setWhisperDownloading] = useState(false);
+  const [whisperPercent, setWhisperPercent] = useState(0);
+  const [whisperBytesLabel, setWhisperBytesLabel] = useState('');
+
   const refreshStatus = async () => {
     const map: Record<string, boolean> = {};
     for (const m of CURATED_MODELS) {
-      map[m.id] = await isModelDownloaded(m.filename);
+      map[m.id] = await isModelDownloaded(m.filename, m.minBytes);
     }
     setDownloadedMap(map);
 
-    // Filter out any activated IDs whose files were deleted
     const savedActivated = await getActivatedModelIds();
     const validActivated = savedActivated.filter((id) => map[id]);
     if (validActivated.length !== savedActivated.length) {
       await setActivatedModelIds(validActivated);
     }
     setActivatedIds(validActivated);
-    if (onActivatedModelsChanged) {
-      onActivatedModelsChanged(validActivated);
-    }
+    if (onActivatedModelsChanged) onActivatedModelsChanged(validActivated);
+
+    setWhisperReady(await isWhisperModelDownloaded());
   };
 
   useEffect(() => {
     if (visible) {
-      refreshStatus();
+      void refreshStatus();
     }
   }, [visible]);
+
+  const handleDownloadWhisper = async () => {
+    setWhisperDownloading(true);
+    setWhisperPercent(0);
+    setWhisperBytesLabel('Connecting...');
+    try {
+      await downloadWhisperModel((pct, written, total) => {
+        setWhisperPercent(pct);
+        setWhisperBytesLabel(`${formatBytes(written)} / ${formatBytes(total)}`);
+      });
+      setWhisperReady(true);
+      Alert.alert(
+        'Offline Voice Ready!',
+        'Whisper Tiny (~32 MB) is saved on your phone. Voice chat now works 100% offline on any Android device.'
+      );
+    } catch (err) {
+      Alert.alert('Voice Download Failed', (err as Error).message || 'Check Wi-Fi connection.');
+    } finally {
+      setWhisperDownloading(false);
+    }
+  };
+
+  const handleDeleteWhisper = () => {
+    Alert.alert('Delete Voice Pack?', 'Remove Whisper Tiny (~32 MB) from device storage?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteWhisperModel();
+          setWhisperReady(false);
+        },
+      },
+    ]);
+  };
+
+  const handleAndroidSpeechPack = async () => {
+    const res = await triggerOfflineSpeechPackDownload(language);
+    if (res) {
+      Alert.alert('Android Offline Speech Pack', res.message || `Status: ${res.status}`);
+    } else {
+      Alert.alert(
+        'Not Available',
+        'Android 13+ native offline speech pack download is only available in a standalone APK.'
+      );
+    }
+  };
 
   const handleDownload = async (model: CuratedGGUFModel, silent = false) => {
     setDownloadingId(model.id);
@@ -88,7 +150,6 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
       });
       await refreshStatus();
 
-      // Auto-activate right after download
       const next = await toggleActivatedModelId(model.id);
       const ensured = next.includes(model.id) ? next : [...next, model.id];
       await setActivatedModelIds(ensured);
@@ -98,7 +159,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
       if (!silent) {
         Alert.alert(
           'Downloaded & Activated!',
-          `${model.name} is saved offline and activated. BuliganAI will automatically use it when answering your questions.`
+          `${model.name} is saved offline and activated. BuliganAI will automatically route queries to it.`
         );
       }
     } catch (err: unknown) {
@@ -120,14 +181,13 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
     const missing = bundleModels.filter((m) => !downloadedMap[m.id]);
 
     if (missing.length === 0) {
-      // Just activate all bundle models
       const merged = Array.from(new Set([...activatedIds, ...RECOMMENDED_BUNDLE_IDS]));
       await setActivatedModelIds(merged);
       setActivatedIds(merged);
       if (onActivatedModelsChanged) onActivatedModelsChanged(merged);
       Alert.alert(
         'Bundle Activated!',
-        'Sailor2 1B (PH/Hiligaynon) + Gemma 3 1B (English) are both activated. BuliganAI will automatically pick the best model for each question.'
+        'Sailor2 1B (PH/Hiligaynon) + Gemma 3 1B (English) are both active with Smart Routing.'
       );
       return;
     }
@@ -139,7 +199,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
       }
       Alert.alert(
         'Recommended Bundle Ready!',
-        'Sailor2 1B (PH/Hiligaynon) + Gemma 3 1B (English) are downloaded and activated. Smart Routing is now ON!'
+        'Sailor2 1B + Gemma 3 1B are downloaded and activated. Smart Routing is ON!'
       );
     } catch (err: unknown) {
       Alert.alert(
@@ -160,29 +220,22 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
       if (onActivatedModelsChanged) onActivatedModelsChanged(next);
 
       if (isCurrentlyActivated) {
-        // If we deactivated the currently loaded RAM model, release it to free RAM
         if (llmEngine.getState().activeModelId === model.id) {
           await llmEngine.releaseModel();
           if (onModelUnloaded) onModelUnloaded();
         }
-      } else {
-        // Warm-load if native engine is available and no model is loaded yet
-        if (isNativeAvailable && !llmEngine.getState().isModelLoaded) {
-          try {
-            const path = getModelLocalPath(model.filename);
-            const ok = await llmEngine.loadModel(path, model.architecture, 2048, model.id);
-            if (ok && onModelLoaded) {
-              onModelLoaded(model.name);
-            }
-          } catch (loadErr) {
-            // Still keep it activated; Smart Router will retry or fall back gracefully
-            Alert.alert(
-              'Activated (Standby)',
-              `${model.name} is activated, but could not warm-load right now: ${
-                (loadErr as Error).message || 'Low RAM or incompatible device'
-              }. If you have another model activated, BuliganAI will automatically fall back to it.`
-            );
-          }
+      } else if (isNativeAvailable && !llmEngine.getState().isModelLoaded) {
+        try {
+          const path = getModelLocalPath(model.filename);
+          const ok = await llmEngine.loadModel(path, model.architecture, 2048, model.id);
+          if (ok && onModelLoaded) onModelLoaded(model.name);
+        } catch (loadErr) {
+          Alert.alert(
+            'Activated (Standby)',
+            `${model.name} is activated, but could not warm-load right now: ${
+              (loadErr as Error).message || 'Low RAM or incompatible device'
+            }.`
+          );
         }
       }
     } finally {
@@ -219,69 +272,185 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
     setActivatedIds([]);
     if (onActivatedModelsChanged) onActivatedModelsChanged([]);
     if (onModelUnloaded) onModelUnloaded();
-    Alert.alert(
-      'All Models Deactivated',
-      'RAM freed. BuliganAI will use the instant Offline RAG knowledge base.'
-    );
+    Alert.alert('All Models Deactivated', 'RAM freed. Using instant Offline RAG knowledge base.');
   };
 
   const engineState = llmEngine.getState();
   const activeCount = activatedIds.length;
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={styles.backdrop}>
-        <View style={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 14 }]}>
-          <Text style={styles.title}>Offline AI Brain Manager</Text>
-          <Text style={styles.subtitle}>
-            Activate one or more downloaded models. When multiple models are activated, BuliganAI
-            automatically picks the best one for your language & question.
-          </Text>
-
-          {/* Runtime Status Banner */}
-          <View style={styles.statusCard}>
-            <Text style={styles.cardTitle}>ENGINE & ROUTER STATUS</Text>
-            <Text style={styles.modelName}>
-              {activeCount > 1
-                ? `🟢 Smart Router Active (${activeCount} models activated)`
-                : activeCount === 1
-                ? `🟢 1 Model Activated (${
-                    CURATED_MODELS.find((m) => m.id === activatedIds[0])?.name || activeModel
-                  })`
-                : isNativeAvailable
-                ? '🟡 Native llama.rn Ready — Download & Activate a model below'
-                : '🟠 Expo Go Mode (Build Standalone APK to run llama.rn)'}
-            </Text>
-            {engineState.isModelLoaded && (
-              <Text style={styles.ramLoadedText}>
-                In RAM now: {activeModel} (n_ctx: {engineState.contextLength})
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: theme.overlayBg }]}>
+        <View
+          style={[
+            styles.content,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 16) + 12,
+            },
+          ]}
+        >
+          <View style={styles.handle} />
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: theme.text }]}>AI & Voice Manager</Text>
+              <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+                Download once over Wi-Fi. Runs 100% offline with zero signal.
               </Text>
-            )}
-            {(activeCount > 0 || engineState.isModelLoaded) && (
-              <TouchableOpacity style={styles.disableBtn} onPress={handleDisableAll}>
-                <Text style={styles.disableBtnText}>🔌 Deactivate All & Free RAM</Text>
-              </TouchableOpacity>
-            )}
+            </View>
+            <Pressable
+              style={[styles.closeCircle, { backgroundColor: theme.surfaceMuted }]}
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close manager"
+            >
+              <Ionicons name="close" size={20} color={theme.text} />
+            </Pressable>
           </View>
 
-          {/* 1-Tap Recommended Bilingual Bundle */}
-          <TouchableOpacity
-            style={[
-              styles.bundleBtn,
-              (downloadingId !== null || bundleDownloading) && styles.disabledBtn,
-            ]}
-            onPress={handleDownloadRecommendedBundle}
-            disabled={downloadingId !== null || bundleDownloading}
-          >
-            <Text style={styles.bundleTitle}>
-              ⚡ 1-Tap Bilingual Bundle (Sailor2 1B + Gemma 3 1B)
-            </Text>
-            <Text style={styles.bundleSub}>
-              ~1.55 GB total • Best PH/Hiligaynon + Fast English with automatic Smart Routing
-            </Text>
-          </TouchableOpacity>
+          <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+            {/* Offline Voice Brain (Whisper Tiny ~32 MB) */}
+            <View
+              style={[
+                styles.voiceCard,
+                { backgroundColor: theme.bentoVoiceBg, borderColor: theme.border },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <Ionicons name="mic" size={18} color={theme.bentoVoiceText} />
+                <Text style={[styles.voiceTitle, { color: theme.bentoVoiceText }]}>
+                  {WHISPER_VOICE_MODEL.name}
+                </Text>
+                <Text style={[styles.sizeTag, { color: theme.bentoVoiceText }]}>
+                  {WHISPER_VOICE_MODEL.sizeLabel}
+                </Text>
+              </View>
+              <Text style={[styles.voiceDesc, { color: theme.bentoVoiceText }]}>
+                {WHISPER_VOICE_MODEL.description}
+              </Text>
+              {!isWhisperNative && (
+                <Text style={[styles.nativeHint, { color: theme.warning }]}>
+                  Expo Go detected: Build Standalone APK to run native Whisper C++ engine.
+                </Text>
+              )}
 
-          <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+              {whisperDownloading ? (
+                <View style={styles.progressBox}>
+                  <View style={[styles.progressTrack, { backgroundColor: 'rgba(0,0,0,0.12)' }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        { width: `${whisperPercent}%`, backgroundColor: theme.accentPurple },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.progressText, { color: theme.bentoVoiceText }]}>
+                    Downloading {whisperPercent}% ({whisperBytesLabel})
+                  </Text>
+                </View>
+              ) : whisperReady ? (
+                <View style={styles.actionRow}>
+                  <View style={[styles.readyPill, { backgroundColor: theme.bentoEvacBg }]}>
+                    <Ionicons name="checkmark-circle" size={16} color={theme.bentoEvacText} />
+                    <Text style={[styles.readyText, { color: theme.bentoEvacText }]}>
+                      Offline Voice Ready
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={[styles.deleteBtn, { borderColor: theme.danger }]}
+                    onPress={handleDeleteWhisper}
+                  >
+                    <Text style={[styles.deleteText, { color: theme.danger }]}>Delete</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.actionRow}>
+                  <Pressable
+                    style={[styles.primarySmallBtn, { backgroundColor: theme.primary }]}
+                    onPress={() => void handleDownloadWhisper()}
+                  >
+                    <Ionicons name="cloud-download-outline" size={16} color={theme.onPrimary} />
+                    <Text style={[styles.primarySmallText, { color: theme.onPrimary }]}>
+                      Download Voice ({WHISPER_VOICE_MODEL.sizeLabel})
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.osPackBtn, { borderColor: theme.bentoVoiceText }]}
+                    onPress={() => void handleAndroidSpeechPack()}
+                  >
+                    <Text style={[styles.osPackText, { color: theme.bentoVoiceText }]}>
+                      OS Pack
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+
+            {/* Runtime LLM Status */}
+            <View
+              style={[
+                styles.statusCard,
+                { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
+              ]}
+            >
+              <Text style={[styles.sectionKicker, { color: theme.textSubtle }]}>
+                LLM SMART ROUTER
+              </Text>
+              <Text style={[styles.statusHeadline, { color: theme.text }]}>
+                {activeCount > 1
+                  ? `Smart Router Active (${activeCount} models)`
+                  : activeCount === 1
+                  ? `1 Active: ${
+                      CURATED_MODELS.find((m) => m.id === activatedIds[0])?.name || activeModel
+                    }`
+                  : isNativeAvailable
+                  ? 'Native llama.rn ready — download & activate a model'
+                  : 'Expo Go Mode — using instant Offline RAG fallback'}
+              </Text>
+              {engineState.isModelLoaded && (
+                <Text style={[styles.ramLoadedText, { color: theme.textSubtle }]}>
+                  Loaded in RAM: {activeModel} (n_ctx: {engineState.contextLength})
+                </Text>
+              )}
+              {(activeCount > 0 || engineState.isModelLoaded) && (
+                <Pressable
+                  style={[
+                    styles.disableBtn,
+                    { backgroundColor: theme.dangerBg, borderColor: theme.danger },
+                  ]}
+                  onPress={() => void handleDisableAll()}
+                >
+                  <Text style={[styles.disableBtnText, { color: theme.danger }]}>
+                    Deactivate All & Free RAM
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* 1-Tap Bilingual Bundle */}
+            <Pressable
+              style={[
+                styles.bundleBtn,
+                { backgroundColor: theme.bentoChatBg },
+                (downloadingId !== null || bundleDownloading) && { opacity: 0.6 },
+              ]}
+              onPress={() => void handleDownloadRecommendedBundle()}
+              disabled={downloadingId !== null || bundleDownloading}
+            >
+              <Ionicons name="flash" size={18} color={theme.bentoChatText} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.bundleTitle, { color: theme.bentoChatText }]}>
+                  1-Tap Bilingual Bundle (Sailor2 + Gemma 3)
+                </Text>
+                <Text style={[styles.bundleSub, { color: theme.bentoChatText }]}>
+                  ~1.55 GB • Best PH/Hiligaynon + fast English auto-routing
+                </Text>
+              </View>
+            </Pressable>
+
+            {/* Curated GGUF Models */}
             {CURATED_MODELS.map((model) => {
               const isDownloaded = downloadedMap[model.id];
               const isActivated = activatedIds.includes(model.id);
@@ -291,76 +460,105 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
               return (
                 <View
                   key={model.id}
-                  style={[styles.modelCard, isActivated && styles.modelCardActive]}
+                  style={[
+                    styles.modelCard,
+                    {
+                      backgroundColor: isActivated ? theme.bentoEvacBg : theme.bg,
+                      borderColor: isActivated ? theme.success : theme.border,
+                    },
+                  ]}
                 >
                   <View style={styles.modelHeader}>
-                    <Text style={styles.itemTitle}>{model.name}</Text>
-                    <Text style={styles.ramPill}>{model.recommendedRam}</Text>
+                    <Text style={[styles.itemTitle, { color: theme.text }]}>{model.name}</Text>
+                    <Text
+                      style={[
+                        styles.ramPill,
+                        { backgroundColor: theme.surfaceMuted, color: theme.textMuted },
+                      ]}
+                    >
+                      {model.recommendedRam}
+                    </Text>
                   </View>
                   <View style={styles.metaRow}>
-                    <Text style={styles.itemSize}>
-                      {model.sizeLabel} • GGUF ({model.architecture.toUpperCase()})
+                    <Text style={[styles.itemSize, { color: theme.accentPurple }]}>
+                      {model.sizeLabel} • {model.architecture.toUpperCase()}
                     </Text>
-                    {model.badge && <Text style={styles.badgePill}>{model.badge}</Text>}
+                    {model.badge && (
+                      <Text
+                        style={[
+                          styles.badgePill,
+                          { backgroundColor: theme.warningBg, color: theme.warning },
+                        ]}
+                      >
+                        {model.badge}
+                      </Text>
+                    )}
                   </View>
-                  <Text style={styles.itemDesc}>{model.description}</Text>
+                  <Text style={[styles.itemDesc, { color: theme.textMuted }]}>
+                    {model.description}
+                  </Text>
 
                   {isDownloading ? (
                     <View style={styles.progressBox}>
-                      <View style={styles.progressTrack}>
-                        <View style={[styles.progressFill, { width: `${downloadPercent}%` }]} />
+                      <View style={[styles.progressTrack, { backgroundColor: theme.surfaceMuted }]}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            { width: `${downloadPercent}%`, backgroundColor: theme.accentPurple },
+                          ]}
+                        />
                       </View>
-                      <Text style={styles.progressText}>
+                      <Text style={[styles.progressText, { color: theme.text }]}>
                         Downloading {downloadPercent}% ({downloadBytesLabel})
                       </Text>
                     </View>
                   ) : isDownloaded ? (
                     <View style={styles.actionRow}>
-                      <TouchableOpacity
-                        style={[styles.activateBtn, isActivated && styles.activatedBtn]}
-                        onPress={() => handleToggleActivate(model)}
+                      <Pressable
+                        style={[
+                          styles.primarySmallBtn,
+                          {
+                            backgroundColor: isActivated ? theme.success : theme.primary,
+                          },
+                        ]}
+                        onPress={() => void handleToggleActivate(model)}
                         disabled={isActivating}
                       >
                         {isActivating ? (
                           <ActivityIndicator color="#FFFFFF" size="small" />
                         ) : (
-                          <Text style={styles.btnText}>
-                            {isActivated ? '✅ Activated (Tap to Turn Off)' : '⚡ Activate Model'}
+                          <Text style={[styles.primarySmallText, { color: '#FFFFFF' }]}>
+                            {isActivated ? 'Activated (Tap Off)' : 'Activate Model'}
                           </Text>
                         )}
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.deleteBtn}
+                      </Pressable>
+                      <Pressable
+                        style={[styles.deleteBtn, { borderColor: theme.danger }]}
                         onPress={() => handleDelete(model)}
                       >
-                        <Text style={styles.deleteText}>Delete</Text>
-                      </TouchableOpacity>
+                        <Text style={[styles.deleteText, { color: theme.danger }]}>Delete</Text>
+                      </Pressable>
                     </View>
                   ) : (
-                    <TouchableOpacity
+                    <Pressable
                       style={[
                         styles.downloadBtn,
-                        (downloadingId !== null || bundleDownloading) && styles.disabledBtn,
+                        { backgroundColor: theme.primary },
+                        (downloadingId !== null || bundleDownloading) && { opacity: 0.5 },
                       ]}
-                      onPress={() => handleDownload(model)}
+                      onPress={() => void handleDownload(model)}
                       disabled={downloadingId !== null || bundleDownloading}
                     >
-                      <Text style={styles.btnText}>⬇️ Download Once ({model.sizeLabel})</Text>
-                    </TouchableOpacity>
+                      <Ionicons name="cloud-download-outline" size={16} color={theme.onPrimary} />
+                      <Text style={[styles.primarySmallText, { color: theme.onPrimary }]}>
+                        Download Once ({model.sizeLabel})
+                      </Text>
+                    </Pressable>
                   )}
                 </View>
               );
             })}
           </ScrollView>
-
-          <TouchableOpacity
-            style={styles.closeButton}
-            accessibilityRole="button"
-            accessibilityLabel="Close Model Manager"
-            onPress={onClose}
-          >
-            <Text style={styles.closeText}>Close</Text>
-          </TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -370,105 +568,157 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.78)',
     justifyContent: 'flex-end',
   },
   content: {
-    backgroundColor: '#0F172A',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     padding: 20,
-    maxHeight: '88%',
+    maxHeight: '90%',
     borderWidth: 1,
-    borderColor: '#334155',
+  },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CBD5E1',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
   },
   title: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 20,
+    fontWeight: '900',
   },
   subtitle: {
-    color: '#94A3B8',
     fontSize: 12,
-    marginTop: 4,
-    marginBottom: 10,
+    marginTop: 2,
+  },
+  closeCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  scrollArea: {
+    maxHeight: 500,
+  },
+  voiceCard: {
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  voiceTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  sizeTag: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  voiceDesc: {
+    fontSize: 12,
     lineHeight: 17,
+    marginTop: 5,
+    opacity: 0.88,
+  },
+  nativeHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 5,
+  },
+  readyPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 999,
+  },
+  readyText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  osPackBtn: {
+    paddingHorizontal: 14,
+    height: 40,
+    borderRadius: 999,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  osPackText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   statusCard: {
-    backgroundColor: '#1E293B',
-    padding: 12,
-    borderRadius: 10,
+    padding: 13,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#334155',
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  cardTitle: {
-    color: '#64748B',
+  sectionKicker: {
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
-  modelName: {
-    color: '#38BDF8',
+  statusHeadline: {
     fontSize: 13,
     fontWeight: '700',
     marginTop: 4,
   },
   ramLoadedText: {
-    color: '#94A3B8',
     fontSize: 11,
     marginTop: 2,
   },
   disableBtn: {
     marginTop: 10,
-    backgroundColor: '#450A0A',
     borderWidth: 1,
-    borderColor: '#DC2626',
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 999,
     alignItems: 'center',
   },
   disableBtnText: {
-    color: '#FCA5A5',
     fontSize: 12,
     fontWeight: '700',
   },
   bundleBtn: {
-    backgroundColor: '#1E3A8A',
-    borderWidth: 1,
-    borderColor: '#3B82F6',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
   bundleTitle: {
-    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
   },
   bundleSub: {
-    color: '#BFDBFE',
     fontSize: 11,
-    marginTop: 2,
-  },
-  disabledBtn: {
-    opacity: 0.5,
-  },
-  list: {
-    maxHeight: 330,
+    opacity: 0.85,
+    marginTop: 1,
   },
   modelCard: {
-    backgroundColor: '#1E293B',
     padding: 14,
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#334155',
     marginBottom: 10,
-  },
-  modelCardActive: {
-    borderColor: '#22C55E',
-    backgroundColor: '#132A24',
   },
   modelHeader: {
     flexDirection: 'row',
@@ -477,19 +727,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   itemTitle: {
-    color: '#F8FAFC',
     fontSize: 14,
     fontWeight: '800',
     flex: 1,
   },
   ramPill: {
-    color: '#34D399',
     fontSize: 10,
     fontWeight: '700',
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 999,
   },
   metaRow: {
     flexDirection: 'row',
@@ -498,21 +745,17 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   itemSize: {
-    color: '#38BDF8',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   badgePill: {
-    color: '#FDE047',
     fontSize: 10,
     fontWeight: '700',
-    backgroundColor: 'rgba(234, 179, 8, 0.16)',
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 999,
   },
   itemDesc: {
-    color: '#94A3B8',
     fontSize: 12,
     marginTop: 5,
     lineHeight: 17,
@@ -522,17 +765,15 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     height: 8,
-    backgroundColor: '#0F172A',
     borderRadius: 4,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#38BDF8',
   },
   progressText: {
-    color: '#E2E8F0',
     fontSize: 11,
+    fontWeight: '600',
     marginTop: 4,
     textAlign: 'center',
   },
@@ -542,50 +783,36 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   downloadBtn: {
-    backgroundColor: '#2563EB',
-    paddingVertical: 10,
-    borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 999,
     marginTop: 10,
   },
-  activateBtn: {
+  primarySmallBtn: {
     flex: 1,
-    backgroundColor: '#0284C7',
-    paddingVertical: 10,
-    borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
-  },
-  activatedBtn: {
-    backgroundColor: '#16A34A',
-  },
-  deleteBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 8,
-    backgroundColor: '#0F172A',
-    borderWidth: 1,
-    borderColor: '#DC2626',
     justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 999,
   },
-  btnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  deleteText: {
-    color: '#F87171',
+  primarySmallText: {
     fontWeight: '700',
     fontSize: 12,
   },
-  closeButton: {
-    backgroundColor: '#334155',
-    marginTop: 12,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
+  deleteBtn: {
+    paddingHorizontal: 14,
+    height: 40,
+    borderRadius: 999,
+    borderWidth: 1,
+    justifyContent: 'center',
   },
-  closeText: {
-    color: '#FFFFFF',
+  deleteText: {
     fontWeight: '700',
+    fontSize: 12,
   },
 });
